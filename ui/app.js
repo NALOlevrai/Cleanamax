@@ -83,6 +83,12 @@ async function fail(i, raw, field, plain = why(raw)) {
 // One job at a time: a second one would reset the bar of the first and let a third start.
 const busyNow = () => { if (st.busy) toast(t('busyWait', { name: st.progress?.title ?? '' })); return st.busy; };
 
+// Detect changed items again, and their "then" item, a list that depends on them (e.g. the uninstaller's leftovers).
+async function readBack(items) {
+  const again = items.flatMap((i) => [i, st.items[i.then]]).filter((x) => x?.detect);
+  for (const [n, i] of again.entries()) { st.progress = running(i, 'scanning', n, again.length); render(); await detect(i); }
+}
+
 // The progress of one running item: the bar, the sidebar marker and the Home line all read it.
 const running = (i, key, done, total) => ({ title: L(i.title), start: Date.now(), done, total, key, ids: new Set([i.id]), stoppable: key === 'applying' && !!i.stop });
 
@@ -139,7 +145,7 @@ function pending() {
 async function execute(list, restorePoint = false) {
   if (busyNow()) return;
   st.busy = true; st.error = null; render();
-  const done = [], sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
+  const done = [], notes = {}, sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
   const tick = setInterval(tickBar, 1000);
   let rpNote = '', crash = null, stopped = false, now = null;
   try { // whatever happens, the bar resets and the user gets a message
@@ -162,7 +168,7 @@ async function execute(list, restorePoint = false) {
     try {
       o = JSON.parse(r.stdout);
       if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] });
-      if (o.note) st.res[i.id] = { ...st.res[i.id], note: o.note }; // actions (speed test, sfc...) show their result under the row
+      if (o.note) { notes[i.id] = o.note; st.res[i.id] = { ...st.res[i.id], note: o.note }; } // actions (speed test, sfc...) show their result under the row
     } catch { /* toggles print nothing */ }
     stopped ||= !!o.stopped;
     // Journal entry: how to revert this change later, and what the Journal screen shows. A run that did nothing gets none.
@@ -172,9 +178,9 @@ async function execute(list, restorePoint = false) {
     if (i.reboot) st.reboot = true;
     if (stopped) break;
   }
-  // Read the new state back (the video list takes a while: show it). "then": e.g. the uninstaller's leftovers appear as a new list.
-  const again = done.flatMap(({ i }) => [i, st.items[i.then]]).filter((x) => x?.detect);
-  for (const [n, i] of again.entries()) { st.progress = running(i, 'scanning', n, again.length); render(); await detect(i); }
+  // Read the new state back (the video list takes a while: show it).
+  await readBack(done.map(({ i }) => i));
+  for (const [id, note] of Object.entries(notes)) st.res[id] = { ...st.res[id], note }; // e.g. why the DNS was left as it was
   } catch (e) { crash = e; } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
   if (crash) return fail(now?.i, String(crash?.message ?? crash), now?.field);
   const rpHtml = rpNote ? `<div>${esc(rpNote)}</div>` : '';
@@ -204,7 +210,7 @@ async function undo(done) {
       const r = await backend.run(i, opposite(field)).catch((e) => ({ code: -1, stderr: String(e) }));
       if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo'); // the Journal screen then stops offering this undo
       else { bad = true; await fail(i, String(r.stderr ?? '').trim(), 'undo'); }
-      if (i.detect) await detect(i);
+      await readBack([i]);
     }
   } catch (e) { bad = true; fail(null, String(e?.message ?? e)); } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
   if (!bad) toast(t('undone'));
@@ -444,7 +450,7 @@ async function undoEntry(n) {
     r = await backend.run(i, e.undo).catch((x) => ({ code: -1, stderr: String(x) }));
     if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo'); else await fail(i, String(r.stderr ?? '').trim(), 'undo');
     st.journal = await backend.journalRead().catch(() => st.journal);
-    if (r.code === 0 && st.res[i.id] && i.detect) await detect(i); // keep the shown state true
+    if (r.code === 0 && st.res[i.id]) await readBack([i]); // keep the shown state true
   } catch (x) { r = { code: -1 }; fail(i, String(x?.message ?? x), 'undo'); } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
   if (r.code === 0) toast(t('undone'));
 }

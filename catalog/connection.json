@@ -47,8 +47,8 @@
         "en": "Compare DNS servers"
       },
       "desc": {
-        "fr": "Cloudflare, Google, Quad9, AdGuard, ta box : moyenne, min-max et verdict (~20 s)",
-        "en": "Cloudflare, Google, Quad9, AdGuard, your router: average, min-max and verdict (~20 s)"
+        "fr": "Cloudflare, Google, Quad9, AdGuard, ta box : temps médian, min-max et verdict (~20 s)",
+        "en": "Cloudflare, Google, Quad9, AdGuard, your router: median time, min-max and verdict (~20 s)"
       },
       "kind": "list",
       "group": "dns",
@@ -84,8 +84,8 @@
         "en": "Use the fastest DNS"
       },
       "desc": {
-        "fr": "Mesure Cloudflare, Google et Quad9 puis règle le meilleur sur ta connexion (AdGuard exclu : il filtre des sites). Annuler remet l'ancien réglage",
-        "en": "Times Cloudflare, Google and Quad9, then sets the best on your connection (AdGuard left out: it filters sites). Undo restores the old setting"
+        "fr": "Compare Cloudflare, Google, Quad9, ta box et ton DNS actuel, puis garde le plus rapide (AdGuard jamais choisi à ta place : il filtre des sites). Annuler remet l'ancien réglage",
+        "en": "Compares Cloudflare, Google, Quad9, your router and your current DNS, then keeps the fastest (AdGuard is never picked for you: it filters sites). Undo restores the old setting"
       },
       "kind": "toggle",
       "group": "dns",
@@ -94,6 +94,7 @@
       "reboot": false,
       "default": false,
       "detect": "Get-FastestState",
+      "then": "dns-benchmark",
       "apply": "Set-FastestDns",
       "undo": "Restore-Dns"
     },

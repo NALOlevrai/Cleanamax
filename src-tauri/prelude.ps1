@@ -660,18 +660,36 @@ function Get-NicStatic($Nic) {
   @($v -split '[,\s]+' | Where-Object { $_ })
 }
 
-# Times every server (3 rounds x 5 domains, one background job per server so a blocked one cannot hold the others, 20 s at most).
-# Returns hashtables {label, ip, prov, auto, primary, n (answers of 15), avg, min, max, verdict}.
-function Get-DnsBench {
-  $t = @(); $known = @()
-  foreach ($p in $DnsProv) {
-    $known += $p.ips
-    for ($k = 0; $k -lt $p.bench; $k++) { $t += @{ label = "$($p.n) $($p.ips[$k])"; ip = $p.ips[$k]; prov = $p.n; auto = $p.auto; primary = ($k -eq 0) } }
+# The servers to time: the providers, the router (each adapter's gateway) and whatever the adapters use now ($Used = one list of addresses per adapter).
+# Returns hashtables {label, ip, prov, auto, primary (the provider's first address), router, used}.
+function Get-DnsTargets($Gateways, $Used) {
+  $t = @()
+  foreach ($p in $DnsProv) { for ($k = 0; $k -lt $p.bench; $k++) { $t += @{ label = "$($p.n) $($p.ips[$k])"; ip = $p.ips[$k]; prov = $p.n; auto = $p.auto; primary = ($k -eq 0) } } }
+  foreach ($ip in @($Gateways) + @($Used | ForEach-Object { $_ })) {
+    if ((Test-Ip4 $ip) -and -not ($t | Where-Object { $_.ip -eq $ip })) { $t += @{ label = (T 'Autre ' 'Other ') + $ip; ip = $ip; prov = ''; auto = $false; primary = $false } }
   }
-  foreach ($nic in Get-Nics) { foreach ($ip in Get-NicDns $nic) {
-    $x = $t | Where-Object { $_.ip -eq $ip } | Select-Object -First 1
-    if ($x) { if ($x.label -notlike '*(*') { $x.label += T ' (actuel)' ' (current)' } } else { $t += @{ label = (T 'Actuel ' 'Current ') + $ip; ip = $ip; prov = ''; auto = $false; primary = $false } }
-  } }
+  foreach ($x in $t) {
+    $x.router = @($Gateways) -contains $x.ip
+    if ($x.router) { $x.label = (T 'Ta box ' 'Your router ') + $x.ip }
+    $x.used = $false; $main = $false
+    foreach ($list in $Used) { if (@($list) -contains $x.ip) { $x.used = $true; if (@($list)[0] -eq $x.ip) { $main = $true } } }
+    if ($x.used) { $x.label += if ($main) { T ' (utilis\u00e9)' ' (in use)' } else { T ' (utilis\u00e9, secours)' ' (in use, backup)' } }
+  }
+  $t
+}
+# The median, not the average: one answer arriving after 1500 ms must not decide.
+function Get-Median([double[]]$V) { $s = @($V | Sort-Object); $m = [int][math]::Floor($s.Count / 2); if ($s.Count % 2) { $s[$m] } else { ($s[$m - 1] + $s[$m]) / 2 } }
+function Set-DnsVerdicts($T) {
+  $best = $T | Where-Object { $_.n -ge 8 } | ForEach-Object { $_.med } | Sort-Object | Select-Object -First 1
+  foreach ($x in $T) {
+    $x.verdict = if ($x.n -lt 8) { T 'Bloqu\u00e9' 'Blocked' } elseif ($x.med -le $best) { T 'Le plus rapide' 'Fastest' } elseif ($x.med -gt [math]::Max(2 * $best, $best + 30)) { T 'Lent ici' 'Slow here' } else { 'Stable' }
+  }
+}
+# Times every server (3 rounds x 5 domains, one background job per server so a blocked one cannot hold the others, 20 s at most).
+# Returns the targets with n (answers of 15), med, min, max, verdict.
+function Get-DnsBench {
+  $nics = @(Get-Nics)
+  $t = @(Get-DnsTargets @($nics | ForEach-Object { $_.IPv4DefaultGateway.NextHop }) @($nics | ForEach-Object { , @(Get-NicDns $_) }))
   $doms = 'google.com', 'wikipedia.org', 'amazon.com', 'github.com', 'microsoft.com'
   $jobs = @{}
   foreach ($x in $t) {
@@ -688,23 +706,28 @@ function Get-DnsBench {
     $ok = @(Receive-Job $j -ErrorAction SilentlyContinue | Where-Object { $_ -ge 0 }) # a job still running gives what it measured so far
     Stop-Job $j; Remove-Job $j -Force
     $x.n = $ok.Count
-    if ($ok.Count) { $m = $ok | Measure-Object -Average -Minimum -Maximum; $x.avg = $m.Average; $x.min = $m.Minimum; $x.max = $m.Maximum }
+    if ($ok.Count) { $m = $ok | Measure-Object -Minimum -Maximum; $x.med = Get-Median $ok; $x.min = $m.Minimum; $x.max = $m.Maximum }
   }
-  $live = @($t | Where-Object { $_.n -ge 8 })
-  $best = if ($live) { ($live | Sort-Object { $_.avg } | Select-Object -First 1).avg }
-  foreach ($x in $t) {
-    $x.verdict = if ($x.n -lt 8) { T 'Bloqu\u00e9' 'Blocked' } elseif ($x.avg -le $best) { T 'Le plus rapide' 'Fastest' } elseif ($x.avg -gt [math]::Max(2 * $best, $best + 30)) { T 'Lent ici' 'Slow here' } else { 'Stable' }
-  }
+  Set-DnsVerdicts $t
   $t
 }
 # dns-benchmark detect (list, read-only).
 function Write-DnsBench {
   $rows = @(Get-DnsBench | ForEach-Object {
-    $v = if ($_.n -ge 1) { '{0:N0} ms ({1:N0}-{2:N0})' -f $_.avg, $_.min, $_.max } else { '-' }
+    $v = if ($_.n -ge 1) { '{0:N0} ms ({1:N0}-{2:N0})' -f $_.med, $_.min, $_.max } else { '-' }
     if ($_.n -lt 15) { $v += " $Dot " + ((T '{0} r\u00e9ponses sur 15' '{0} answers out of 15') -f $_.n) }
     @{ label = $_.label; value = "$v $Dot $($_.verdict)"; ok = $(if ($_.verdict -in 'Stable', 'Fastest', 'Le plus rapide') { $true } else { $false }) }
   })
-  Write-Info (T 'Test sur 15 requ\u00eates par serveur' '15 queries per server') $null $null $rows
+  Write-Info (T 'Temps m\u00e9dian sur 15 requ\u00eates par serveur' 'Median time over 15 queries per server') $null $null $rows
+}
+# What "use the fastest" should do, by the same median: set a provider's pair ('set'), go back to the router ('auto') or leave things as they are ('keep').
+# The router and the DNS in use compete too, and win a tie: never switch to something slower.
+function Select-Dns($Bench) {
+  $c = @($Bench | Where-Object { $_.n -ge 12 -and ($_.router -or $_.used -or ($_.auto -and $_.primary)) })
+  if (-not $c) { return }
+  $best = $c | Sort-Object { $_.med }, { if ($_.router) { 0 } elseif ($_.used) { 1 } else { 2 } } | Select-Object -First 1
+  $other = $c | Where-Object { $_.auto -and $_.primary -and $_.ip -ne $best.ip } | Sort-Object { $_.med } | Select-Object -First 1
+  @{ best = $best; other = $other; action = $(if ($best.router) { 'auto' } elseif ($best.auto) { 'set' } else { 'keep' }) }
 }
 
 # doh-check detect: is the DNS the PC uses registered for encryption in Windows, and can Cloudflare's DoH be reached.
@@ -733,19 +756,33 @@ function Get-FastestState {
   }
   Write-Json @{ state = $on; note = (T 'DNS actuel : ' 'Current DNS: ') + ($txt -join " $Dot ") }
 }
-# dns-fastest apply: time the servers, give the best provider's pair to every active adapter (IPv4). prev = what each adapter had.
+# dns-fastest apply: time the servers, then do what Select-Dns says on every active adapter (IPv4). prev = what each adapter had.
 function Set-FastestDns {
   $nics = @(Get-Nics); if (-not $nics) { [Console]::Error.WriteLine('no active adapter'); exit 1 }
-  $best = Get-DnsBench | Where-Object { $_.auto -and $_.primary -and $_.n -ge 12 } | Sort-Object { $_.avg } | Select-Object -First 1
-  if (-not $best) { [Console]::Error.WriteLine('no DNS answered well enough'); exit 1 }
-  $pair = ($DnsProv | Where-Object { $_.n -eq $best.prov }).ips
+  $pick = Select-Dns (Get-DnsBench)
+  if (-not $pick) { [Console]::Error.WriteLine('no DNS answered well enough'); exit 1 }
+  $b = $pick.best
+  $pair = if ($pick.action -eq 'set') { ($DnsProv | Where-Object { $_.n -eq $b.prov }).ips }
   $prev = @()
   foreach ($n in $nics) {
-    $prev += @{ guid = [string]$n.NetAdapter.InterfaceGuid; alias = $n.InterfaceAlias; servers = @(Get-NicStatic $n) }
-    Invoke-Change "DNS of $($n.InterfaceAlias): $($pair -join ', ')" { Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ServerAddresses $pair -ErrorAction Stop }
+    $had = @(Get-NicStatic $n)
+    $prev += @{ guid = [string]$n.NetAdapter.InterfaceGuid; alias = $n.InterfaceAlias; servers = $had }
+    if ($pick.action -eq 'set') { Invoke-Change "DNS of $($n.InterfaceAlias): $($pair -join ', ')" { Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ServerAddresses $pair -ErrorAction Stop } }
+    elseif ($pick.action -eq 'auto' -and $had) {
+      Invoke-Change "DNS of $($n.InterfaceAlias): automatic (router)" {
+        Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
+        if (@(Get-NicDns $n) -notcontains $b.ip) { Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ServerAddresses $b.ip -ErrorAction Stop } # the router hands out other servers
+      }
+    }
   }
   Invoke-Change 'flush DNS cache' { Clear-DnsClientCache }
-  Write-Json @{ prev = $prev }
+  $vs = if ($pick.other) { (T ', contre {0:N0} ms pour {1}' ', against {0:N0} ms for {1}') -f $pick.other.med, $pick.other.prov } else { '' }
+  $note = switch ($pick.action) {
+    'set' { (T '{0} est le plus rapide ici ({1:N0} ms) : r\u00e9gl\u00e9.' '{0} is the fastest here ({1:N0} ms): set.') -f $b.prov, $b.med }
+    'auto' { (T 'Ta box est la plus rapide ici ({0:N0} ms{1}) : DNS automatique, via la box.' 'Your router is the fastest here ({0:N0} ms{1}): automatic DNS, from the router.') -f $b.med, $vs }
+    'keep' { (T 'Ton DNS actuel {0} est le plus rapide ({1:N0} ms{2}) : rien n''a \u00e9t\u00e9 chang\u00e9.' 'Your current DNS {0} is the fastest ({1:N0} ms{2}): nothing was changed.') -f $b.ip, $b.med, $vs }
+  }
+  Write-Json @{ prev = $prev; note = $note }
 }
 # undo: back to what each adapter had (empty list = automatic). Only physical adapters, only valid IPv4 addresses (the journal is user-writable).
 # Without a journal entry: automatic on every active adapter.
