@@ -470,6 +470,7 @@ mod tests {
     #[test]
     fn tied_scripts_leave_no_child_behind() {
         let start = "(Start-Process ping -ArgumentList '-n','20','127.0.0.1' -WindowStyle Hidden -PassThru).Id";
+        assert_eq!(powershell("Start-Job { 'in a job' } | Wait-Job | Receive-Job", None, None, 60, true).unwrap().stdout, "in a job"); // the DNS test needs it
         for (tied, alive) in [(true, "False"), (false, "True")] {
             let pid: u32 = powershell(start, None, None, 30, tied).unwrap().stdout.parse().unwrap();
             let check = format!("Start-Sleep -Milliseconds 500; [bool](Get-Process -Id {pid} -ErrorAction SilentlyContinue); Stop-Process -Id {pid} -ErrorAction SilentlyContinue");

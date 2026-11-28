@@ -768,7 +768,7 @@ function Set-FastestDns {
     $had = @(Get-NicStatic $n)
     $prev += @{ guid = [string]$n.NetAdapter.InterfaceGuid; alias = $n.InterfaceAlias; servers = $had }
     if ($pick.action -eq 'set') { Invoke-Change "DNS of $($n.InterfaceAlias): $($pair -join ', ')" { Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ServerAddresses $pair -ErrorAction Stop } }
-    elseif ($pick.action -eq 'auto' -and $had) {
+    elseif ($pick.action -eq 'auto' -and ($had -or @(Get-NicDns $n) -notcontains $b.ip)) {
       Invoke-Change "DNS of $($n.InterfaceAlias): automatic (router)" {
         Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
         if (@(Get-NicDns $n) -notcontains $b.ip) { Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ServerAddresses $b.ip -ErrorAction Stop } # the router hands out other servers
@@ -1236,7 +1236,7 @@ function Compress-Picked([string]$Kind) {
   $r.bytes = [int64]$script:Freed
   $r.stopped = @($r.failed | Where-Object { $_.reason -eq 'stopped by you' }).Count -gt 0
   $r.failed = @($r.failed | Where-Object { $_.reason -ne 'stopped by you' }) # not failures: left untouched
-  if ($Kind -eq 'video' -and -not $r.stopped -and (Get-Setting 'shutdown-when-done')) {
+  if ($Kind -eq 'video' -and -not (Test-StopAsked) -and (Get-Setting 'shutdown-when-done')) { # Stop on the last file counts too
     Invoke-Change 'shutdown /s /t 60' { shutdown /s /t 60 /c 'Cleanamax: compression finished' | Out-Null }
     Set-Setting 'shutdown-when-done' $false # one shot, so a forgotten switch never shuts the PC down later
     $r.note = T 'Extinction dans 60 secondes. Pour annuler : bouton \u00ab Annuler l''extinction \u00bb.' 'Shutting down in 60 seconds. To cancel: the "Cancel shutdown" button.'
