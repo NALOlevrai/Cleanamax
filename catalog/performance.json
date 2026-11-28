@@ -3,8 +3,8 @@
   "icon": "<path d=\"M4 16a8 8 0 1 1 16 0\"/><path d=\"M12 16l4-5\"/>",
   "order": 4,
   "title": {
-    "fr": "Performance",
-    "en": "Performance"
+    "fr": "Fluidité & latence",
+    "en": "Smoothness & latency"
   },
   "groups": {
     "auto": {
@@ -24,12 +24,12 @@
     {
       "id": "game-mode",
       "title": {
-        "fr": "Mode Jeu de Windows",
-        "en": "Windows Game Mode"
+        "fr": "Priorité à l'appli en plein écran",
+        "en": "Priority to the fullscreen app"
       },
       "desc": {
-        "fr": "Priorité aux jeux, moins de tâches de fond",
-        "en": "Priority to games, fewer background tasks"
+        "fr": "Moins de tâches de fond pendant que tu l'utilises (« Mode Jeu » dans Windows)",
+        "en": "Fewer background tasks while you use it (\"Game Mode\" in Windows)"
       },
       "kind": "toggle",
       "group": "auto",
@@ -64,8 +64,8 @@
     {
       "id": "windowed-opt",
       "title": {
-        "fr": "Optimisation des jeux en fenêtre",
-        "en": "Windowed game optimizations"
+        "fr": "Affichage optimisé en fenêtre",
+        "en": "Optimized windowed display"
       },
       "desc": {
         "fr": "Meilleure fluidité hors plein écran",
@@ -119,8 +119,8 @@
         "en": "Hardware GPU scheduling (HAGS)"
       },
       "desc": {
-        "fr": "À tester : dépend de la carte et des jeux",
-        "en": "Test it: depends on the GPU and the games"
+        "fr": "À tester : dépend de la carte et des logiciels",
+        "en": "Test it: depends on the GPU and the software"
       },
       "kind": "toggle",
       "group": "auto",
@@ -132,8 +132,8 @@
     {
       "id": "per-app-gpu",
       "title": {
-        "fr": "Jeux sur la carte graphique puissante",
-        "en": "Games on the fast GPU"
+        "fr": "Applis lourdes sur la carte graphique puissante",
+        "en": "Heavy apps on the fast GPU"
       },
       "desc": {
         "fr": "PC portables à double carte : préférence « Haute performance »",

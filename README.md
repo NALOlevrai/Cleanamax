@@ -48,8 +48,8 @@ Full example (a working toggle):
 ```json
 {
   "id": "game-mode",
-  "title": { "fr": "Mode Jeu de Windows", "en": "Windows Game Mode" },
-  "desc": { "fr": "Priorité aux jeux, moins de tâches de fond", "en": "Priority to games, fewer background tasks" },
+  "title": { "fr": "Priorité à l'appli en plein écran", "en": "Priority to the fullscreen app" },
+  "desc": { "fr": "Moins de tâches de fond (« Mode Jeu » dans Windows)", "en": "Fewer background tasks (\"Game Mode\" in Windows)" },
   "kind": "toggle",
   "group": "auto",
   "risk": "safe",
