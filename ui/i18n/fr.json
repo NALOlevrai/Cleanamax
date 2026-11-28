@@ -32,9 +32,9 @@
   "pathsFound": "{n} dossier(s) concerné(s)",
   "scanning": "Analyse : {name} · {s} s",
   "applying": "Application : {name} · {s} s",
-  "confirmBin": "Les dossiers vont à la corbeille : tu pourras les restaurer.",
-  "movedBin": "{n} dossiers mis à la corbeille, {f} ignorés (utilisés ou trop longs)",
-  "cleaned": "{n} éléments nettoyés, {f} ignorés (utilisés ou trop longs)",
+  "confirmBin": "Les éléments vont à la corbeille : tu pourras les restaurer.",
+  "movedBin": "{n} éléments mis à la corbeille, {f} ignorés (utilisés ou trop longs)",
+  "cleaned": "{n} éléments traités, {f} ignorés (utilisés, trop longs ou refusés)",
   "showFailed": "Voir les ignorés",
   "scanItemFirst": "Analyse d'abord : {name}"
 }

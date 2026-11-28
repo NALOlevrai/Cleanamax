@@ -187,7 +187,7 @@ function Get-GameExes {
 $UpdaterSvcs = 'gupdate', 'gupdatem', 'edgeupdate', 'edgeupdatem', 'brave', 'bravem', 'BraveElevationService'
 function Get-Svcs([string[]]$Names) {
   Get-CimInstance Win32_Service | Where-Object { $Names -contains $_.Name } | ForEach-Object {
-    @{ name = $_.Name; mode = $(switch ($_.StartMode) { 'Auto' { if ($_.DelayedAutoStart) { 'delayed-auto' } else { 'auto' } } 'Manual' { 'demand' } default { $_.StartMode.ToLower() } }) }
+    @{ name = $_.Name; mode = $(switch ($_.StartMode) { 'Auto' { if ($_.DelayedAutoStart) { 'delayed-auto' } else { 'auto' } } 'Manual' { 'demand' } default { $_.ToLower() } }) }
   }
 }
 function Set-SvcMode([string]$Name, [string]$Mode) {
@@ -249,4 +249,307 @@ function Get-Displays {
 }
 function Set-DisplayRate($Dev, $Hz) {
   Invoke-Change "refresh rate $Dev -> $Hz Hz" { $r = [Hw]::SetRate($Dev, [uint32]$Hz); if ($r -ne 0) { throw "ChangeDisplaySettingsEx code $r" } }
+}
+
+# ---------- Privacy, apps and registry helpers ----------
+$WinBuild = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild
+$FrUi = (Get-UICulture).Name -like 'fr*'
+$Dot = [string][char]0xB7
+# French strings use \uXXXX escapes: scripts arrive on stdin and must stay ASCII.
+function T([string]$Fr, [string]$En) { if ($FrUi) { [regex]::Unescape($Fr) } else { $En } }
+
+# true when every reg of the list holds its target value (toggle detect).
+function Test-Regs($List) {
+  if ($List[0] -is [string]) { $List = , $List }
+  foreach ($e in $List) { $o = Get-RegVal $e[0] $e[1]; if (-not $o -or "$($o.v)" -ne "$($e[2])") { return $false } }
+  $true
+}
+
+# Scheduled tasks as @(folder, name) pairs: the telemetry ones (Privacy module). Present ones only.
+$TelTasks = @('\Microsoft\Windows\Application Experience\', 'Microsoft Compatibility Appraiser'), @('\Microsoft\Windows\Application Experience\', 'ProgramDataUpdater'),
+  @('\Microsoft\Windows\Customer Experience Improvement Program\', 'Consolidator'), @('\Microsoft\Windows\Customer Experience Improvement Program\', 'UsbCeip'),
+  @('\Microsoft\Windows\Power Efficiency Diagnostics\', 'AnalyzeSystem')
+function Get-TelTasks { foreach ($t in $TelTasks) { Get-ScheduledTask -TaskPath $t[0] -TaskName $t[1] -ErrorAction SilentlyContinue } }
+$TelSvcs = 'DiagTrack', 'dmwappushservice'
+
+# ---------- list items with row actions ----------
+# A list item with "pick" returns {rows:[{key,label,sub,state|checked}]}. key = fields joined by a tab. The UI sends row numbers, Rust hands back the keys of
+# the picked rows as $AnalysedHex (from its own memory of the last detect). apply/undo then work on those keys and print {moved,failed,prev}.
+function Write-ListRows($Rows) { @{ rows = @($Rows); count = @($Rows).Count } | ConvertTo-Json -Compress -Depth 5 }
+function Get-PickedKeys { if ($null -ne $AnalysedHex) { @((ConvertFrom-Hex $AnalysedHex) -split "`n" | Where-Object { $_ }) } else { $null } }
+# Keys to work on: the picked rows, else (undo from the "Annuler" toast) the ones the last apply recorded in $Prev.
+function Get-Targets { $k = Get-PickedKeys; if ($null -ne $k) { $k } elseif ($Prev -and $Prev.prev) { @(@($Prev.prev) | ForEach-Object { $_.key }) } else { @() } }
+function Get-PrevFor([string]$Key) { if ($Prev -and $Prev.prev) { @($Prev.prev) | Where-Object { $_.key -eq $Key } | Select-Object -First 1 } }
+function Invoke-Row([string]$What, [scriptblock]$Do) { if ($DryRun) { [Console]::Error.WriteLine("[dry] $What") } else { $ErrorActionPreference = 'Stop'; & $Do } }
+# Run $Do (param($key), returns the prev record or nothing) on every key. One failure never stops the others.
+function Invoke-Each($Keys, [scriptblock]$Do) {
+  $moved = 0; $failed = @(); $prev = @()
+  foreach ($k in $Keys) {
+    try { $p = & $Do $k; if ($p) { $prev += $p }; $moved++ } catch { $failed += @{ path = ($k -split "`t")[-1]; reason = $_.Exception.Message } }
+  }
+  @{ moved = $moved; failed = $failed; prev = $prev }
+}
+function Write-Each($R) { $R | ConvertTo-Json -Compress -Depth 6 }
+
+# Parsing and "is it gone" checks used by the startup and registry items.
+function Get-ExePath([string]$Cmd) {
+  if (-not $Cmd) { return }
+  $c = [Environment]::ExpandEnvironmentVariables($Cmd.Trim())
+  $p = if ($c -match '^"([^"]+)"') { $matches[1] } elseif ($c -match '^(.+?\.(exe|bat|cmd|com|msi|lnk|scr))(\s|$)') { $matches[1] } else { ($c -split '\s+')[0] }
+  if ($p -match '^[A-Za-z]:\\') { $p }
+}
+# $true only when the drive is there and the path is not (a missing drive or network share proves nothing).
+function Test-Missing([string]$P) {
+  if ($P -notmatch '^[A-Za-z]:\\') { return $false }
+  (Test-Path -LiteralPath $P.Substring(0, 3)) -and -not (Test-Path -LiteralPath $P)
+}
+$SecRe = '(?i)antivirus|anti-virus|defender|firewall|malware|endpoint|norton|mcafee|kaspersky|avast|\bavg\b|\beset\b|bitdefender|sophos|webroot|trend micro|crowdstrike|windows security|securityhealth'
+# Windows-critical or security software: never listed, never touched.
+function Test-Critical([string]$Path, [string]$Text) {
+  ($Path -and ($Path.StartsWith($env:SystemRoot, 'OrdinalIgnoreCase') -or $Path -match '(?i)\\WindowsApps\\|\\Windows Defender\\|\\Windows Security\\')) -or ("$Text $Path" -match $SecRe)
+}
+function Test-MsExe([string]$P) { $P -and (Test-Path -LiteralPath $P -PathType Leaf) -and ([Diagnostics.FileVersionInfo]::GetVersionInfo($P).CompanyName -like 'Microsoft*') }
+function Get-Company([string]$P) { if ($P -and (Test-Path -LiteralPath $P -PathType Leaf)) { [Diagnostics.FileVersionInfo]::GetVersionInfo($P).CompanyName } }
+function Get-Short([string]$S) { $S = $S.Trim(); if ($S.Length -gt 90) { $S.Substring(0, 90) + '...' } else { $S } }
+
+# ----- Startup apps: Run keys + Startup folders, on/off through Windows' own StartupApproved (what Task Manager uses) -----
+$SaBase = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+$StartupSrc = @{
+  HKCU = @{ run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; sa = "HKCU:\$SaBase\Run"; dir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup"; fsa = "HKCU:\$SaBase\StartupFolder" }
+  HKLM = @{ run = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'; sa = "HKLM:\$SaBase\Run"; dir = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"; fsa = "HKLM:\$SaBase\StartupFolder" }
+  HKLM32 = @{ run = 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; sa = "HKLM:\$SaBase\Run32" }
+}
+# Task Manager's format: 12 bytes, first byte odd = disabled (03 + the time), even = enabled.
+function Test-StartupOn([string]$Sa, [string]$Name) { $o = Get-RegVal $Sa $Name; (-not $o) -or (($o.v[0] -band 1) -eq 0) }
+function Get-StartupRows {
+  foreach ($s in 'HKCU', 'HKLM', 'HKLM32') {
+    $src = $StartupSrc[$s]; $k = Get-Item -LiteralPath $src.run -ErrorAction SilentlyContinue
+    if ($k) { foreach ($n in $k.GetValueNames()) {
+      $cmd = [string]$k.GetValue($n, $null, 'DoNotExpandEnvironmentNames')
+      if (-not $n -or (Test-Critical (Get-ExePath $cmd) $n)) { continue }
+      @{ key = "run`t$s`t$n"; label = $n; sub = "$s Run $Dot $(Get-Short $cmd)"; state = (Test-StartupOn $src.sa $n) }
+    } }
+    if ($src.dir -and (Test-Path -LiteralPath $src.dir)) {
+      foreach ($f in Get-ChildItem -LiteralPath $src.dir -File -Force | Where-Object { $_.Name -ne 'desktop.ini' }) {
+        @{ key = "folder`t$s`t$($f.Name)"; label = $f.BaseName; sub = "$(T 'Dossier D\u00e9marrage' 'Startup folder') ($s)"; state = (Test-StartupOn $src.fsa $f.Name) }
+      }
+    }
+  }
+}
+# One row on or off. Returns what StartupApproved held before (hex, $null = no value), so "Annuler" restores exactly that.
+function Set-StartupKey([string]$Key, [bool]$Enable) {
+  $f = $Key -split "`t"; $src = $StartupSrc[$f[1]]; $name = $f[2]
+  if (-not $src -or -not $name) { throw 'unknown entry' }
+  if ($f[0] -eq 'run') { $sa = $src.sa; $there = [bool](Get-RegVal $src.run $name) }
+  elseif ($f[0] -eq 'folder' -and $src.dir) { $sa = $src.fsa; $there = Test-Path -LiteralPath (Join-Path $src.dir $name) }
+  if (-not $sa -or -not $there) { throw 'entry not found' }
+  $old = Get-RegVal $sa $name
+  $oldHex = $null; if ($old) { $oldHex = -join ($old.v | ForEach-Object { '{0:x2}' -f $_ }) }
+  $bytes = if (-not $Enable) { [byte[]](@(3, 0, 0, 0) + [BitConverter]::GetBytes([DateTime]::UtcNow.ToFileTimeUtc())) }
+    else {
+      $p = Get-PrevFor $Key
+      if ($p -and $null -eq $p.v) { $null } # StartupApproved had no value: removing it = enabled
+      elseif ($p -and "$($p.v)" -match '^[0-9a-f]{24}$') { [byte[]]@([regex]::Matches($p.v, '..') | ForEach-Object { [Convert]::ToByte($_.Value, 16) }) }
+      else { [byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) }
+    }
+  Invoke-Row "$sa  $name = $(if ($Enable) { 'enabled' } else { 'disabled' })" {
+    if ($null -eq $bytes) { Remove-ItemProperty -LiteralPath $sa -Name $name -ErrorAction SilentlyContinue }
+    else { if (-not (Test-Path -LiteralPath $sa)) { New-Item -Path $sa -Force | Out-Null }; Set-ItemProperty -LiteralPath $sa -Name $name -Value $bytes -Type Binary }
+  }
+  @{ key = $Key; v = $oldHex }
+}
+
+# ----- Scheduled tasks that run at logon (not Microsoft's) -----
+function Get-LogonTasks {
+  Get-ScheduledTask | Where-Object {
+    $_.TaskPath -notlike '\Microsoft\*' -and @($_.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' })
+  } | Where-Object {
+    $exe = Get-ExePath ($_.Actions | Select-Object -First 1).Execute
+    -not (Test-Critical $exe "$($_.TaskName)") -and -not (Test-MsExe $exe)
+  }
+}
+function Get-TaskRows {
+  foreach ($t in Get-LogonTasks) {
+    $a = $t.Actions | Select-Object -First 1
+    @{ key = "task`t$($t.TaskPath)`t$($t.TaskName)"; label = $t.TaskName; sub = "$($t.TaskPath) $Dot $(Get-Short ($a.Execute))"; state = ($t.State -ne 'Disabled') }
+  }
+}
+function Set-TaskKey([string]$Key, [bool]$Enable) {
+  $f = $Key -split "`t"
+  $t = Get-LogonTasks | Where-Object { $f[0] -eq 'task' -and $_.TaskPath -eq $f[1] -and $_.TaskName -eq $f[2] } | Select-Object -First 1
+  if (-not $t) { throw 'task not found or not eligible' }
+  $was = ($t.State -ne 'Disabled')
+  Invoke-Row "task $($f[1])$($f[2]) -> $(if ($Enable) { 'enabled' } else { 'disabled' })" {
+    if ($Enable) { Enable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName | Out-Null } else { Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName | Out-Null }
+  }
+  @{ key = $Key; v = $was }
+}
+
+# ----- Auto-start services (not Microsoft's, not security software) -----
+# A service we set to manual is remembered (name -> old mode) in %APPDATA%\Cleanamax\services-prev.json so it stays in the list and can go back.
+$SvcMemo = "$env:APPDATA\Cleanamax\services-prev.json"
+$SvcModes = 'auto', 'delayed-auto'
+function Get-SvcMemo { $m = @{}; try { $j = Get-Content -Raw -LiteralPath $SvcMemo -ErrorAction Stop | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { if ($SvcModes -contains $p.Value) { $m[$p.Name] = $p.Value } } } catch { }; $m }
+function Save-SvcMemo($M) { New-Item -ItemType Directory -Force -Path (Split-Path $SvcMemo) | Out-Null; $M | ConvertTo-Json -Compress | Set-Content -LiteralPath $SvcMemo -Encoding UTF8 }
+function Test-SvcEligible($S) { $e = Get-ExePath $S.PathName; $e -and -not (Test-Critical $e "$($S.Name) $($S.DisplayName)") -and -not (Test-MsExe $e) }
+function Get-SvcMode($S) { if ($S.StartMode -eq 'Auto') { if ($S.DelayedAutoStart) { 'delayed-auto' } else { 'auto' } } else { $S.StartMode.ToLower() } }
+function Get-SvcRows {
+  $memo = Get-SvcMemo
+  foreach ($s in Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -or ($memo.ContainsKey($_.Name) -and $_.StartMode -eq 'Manual') }) {
+    if (-not (Test-SvcEligible $s)) { continue }
+    $co = Get-Company (Get-ExePath $s.PathName)
+    @{ key = "svc`t$($s.Name)"; label = $s.DisplayName; sub = "$($s.Name)$(if ($co) { " $Dot $co" })"; state = ($s.StartMode -eq 'Auto') }
+  }
+}
+# Disable = manual start (no auto-start, but anything that needs it can still start it).
+function Set-SvcKey([string]$Key, [bool]$Enable) {
+  $f = $Key -split "`t"; $name = $f[1]
+  $s = Get-CimInstance Win32_Service | Where-Object { $f[0] -eq 'svc' -and $_.Name -eq $name } | Select-Object -First 1
+  if (-not $s -or -not (Test-SvcEligible $s)) { throw 'service not found or not eligible' }
+  $was = Get-SvcMode $s; $memo = Get-SvcMemo
+  $mode = if ($Enable) { $p = Get-PrevFor $Key; if ($p -and $SvcModes -contains $p.mode) { $p.mode } elseif ($memo.ContainsKey($name)) { $memo[$name] } else { 'auto' } } else { 'demand' }
+  Invoke-Row "service $name start= $mode" {
+    & sc.exe config $name start= $mode | Out-Null; if ($LASTEXITCODE -ne 0) { throw "sc config exit $LASTEXITCODE" }
+    if ($Enable) { [void]$memo.Remove($name) } elseif ($SvcModes -contains $was) { $memo[$name] = $was }
+    Save-SvcMemo $memo
+  }
+  @{ key = $Key; mode = $was }
+}
+
+# ----- Bloatware: curated Appx packages, current user only -----
+$Bloat = [ordered]@{
+  'Clipchamp.Clipchamp' = 'Clipchamp'; 'Microsoft.BingNews' = 'Microsoft News'; 'Microsoft.BingWeather' = 'Weather'
+  'Microsoft.MicrosoftSolitaireCollection' = 'Solitaire Collection'; 'Microsoft.XboxApp' = 'Xbox Console Companion'; 'Microsoft.XboxSpeechToTextOverlay' = 'Xbox speech overlay'
+  'Microsoft.People' = 'People'; 'Microsoft.GetHelp' = 'Get Help'; 'Microsoft.Getstarted' = 'Tips'; 'Microsoft.WindowsMaps' = 'Maps'
+  'Microsoft.WindowsFeedbackHub' = 'Feedback Hub'; 'MicrosoftTeams' = 'Microsoft Teams (personal)'; 'Microsoft.OutlookForWindows' = 'Outlook (new)'; 'Microsoft.Copilot' = 'Copilot'
+}
+function Get-BloatPackages { Get-AppxPackage | Where-Object { $Bloat.Contains($_.Name) -and -not $_.IsFramework -and -not $_.NonRemovable } }
+$OneDriveSetup = "$env:SystemRoot\SysWOW64\OneDriveSetup.exe", "$env:SystemRoot\System32\OneDriveSetup.exe"
+# OneDrive is only offered when none of the user's known folders live inside it (removing it would not move them back).
+function Get-OneDriveState {
+  $setup = $OneDriveSetup | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $setup -or -not ((Test-Path "$env:LOCALAPPDATA\Microsoft\OneDrive\OneDrive.exe") -or (Test-Path "$env:ProgramFiles\Microsoft OneDrive\OneDrive.exe"))) { return @{ present = $false } }
+  $od = $env:OneDrive
+  $inside = $od -and @('Desktop', 'MyDocuments', 'MyPictures' | Where-Object { ([Environment]::GetFolderPath($_)) -like "$od\*" })
+  @{ present = $true; setup = $setup; blocked = [bool]$inside }
+}
+function Get-BloatRows {
+  $rows = @(foreach ($p in Get-BloatPackages) { @{ key = "appx`t$($p.PackageFullName)"; label = $Bloat[$p.Name]; sub = "$($p.Name) $($p.Version)"; checked = $false } })
+  $o = Get-OneDriveState
+  if ($o.present -and -not $o.blocked) { $rows += @{ key = "onedrive"; label = 'OneDrive'; sub = T 'Programme Win32, tes fichiers synchronis\u00e9s restent sur le disque' 'Win32 program, your synced files stay on the disk'; checked = $false } }
+  $out = @{ rows = @($rows | Sort-Object { $_.label }); count = $rows.Count }
+  if ($o.present -and $o.blocked) { $out.note = T 'OneDrive non propos\u00e9 : des dossiers (Bureau, Documents, Images) y sont sauvegard\u00e9s.' 'OneDrive not offered: some folders (Desktop, Documents, Pictures) are backed up there.' }
+  $out | ConvertTo-Json -Compress -Depth 5
+}
+function Remove-BloatKey([string]$Key) {
+  $f = $Key -split "`t"
+  if ($f[0] -eq 'onedrive') {
+    $o = Get-OneDriveState; if (-not $o.present -or $o.blocked) { throw 'OneDrive not eligible' }
+    Invoke-Row "OneDrive: $($o.setup) /uninstall" { Get-Process OneDrive -ErrorAction SilentlyContinue | Stop-Process -Force; $p = Start-Process -FilePath $o.setup -ArgumentList '/uninstall' -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "uninstaller exit $($p.ExitCode)" } }
+    return
+  }
+  $pkg = Get-BloatPackages | Where-Object { $f[0] -eq 'appx' -and $_.PackageFullName -eq $f[1] } | Select-Object -First 1
+  if (-not $pkg) { throw 'package not found or not in the list' }
+  Invoke-Row "Remove-AppxPackage $($pkg.PackageFullName)" { Remove-AppxPackage -Package $pkg.PackageFullName }
+}
+
+# ----- Registry leftovers (safe version): every key is exported to a .reg before it is removed -----
+$RegBackups = "$env:APPDATA\Cleanamax\backups"
+$RegRoots = @{ Uninstall = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+  AppPaths = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths'
+  Run = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' }
+# What a .reg of ours may touch (also checked before an import, since the backup folder is user-writable and the app runs as admin).
+$RegHeadRe = '(?i)^\[HKEY_(LOCAL_MACHINE|CURRENT_USER)\\SOFTWARE\\(WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\(Uninstall|App Paths|Run)(\\[^\]]+)?\]$'
+function Get-KeyRows([string]$Kind) {
+  foreach ($root in $RegRoots[$Kind]) {
+    if (-not (Test-Path -LiteralPath $root)) { continue }
+    foreach ($k in Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue) {
+      $path = "$root\$($k.PSChildName)"
+      if ($Kind -eq 'Uninstall') {
+        $name = [string]$k.GetValue('DisplayName')
+        if (-not $name -or $k.GetValue('SystemComponent') -eq 1 -or $k.GetValue('ParentKeyName')) { continue }
+        $loc = ([string]$k.GetValue('InstallLocation')).Trim('"', ' ').TrimEnd('\')
+        $exe = Get-ExePath ([string]$k.GetValue('UninstallString'))
+        $miss = @(); if ($loc -match '^[A-Za-z]:\\') { $miss += , @($loc, (Test-Missing $loc)) }; if ($exe) { $miss += , @($exe, (Test-Missing $exe)) }
+        if ($miss.Count -and -not @($miss | Where-Object { -not $_[1] }) -and -not (Test-Critical $exe $name)) {
+          @{ key = "uninstall`t$path"; label = $name; sub = (T 'Introuvable : ' 'Missing: ') + $miss[0][0]; checked = $true }
+        }
+      } else {
+        $exe = Get-ExePath ([string]$k.GetValue(''))
+        if ($exe -and (Test-Missing $exe) -and -not (Test-Critical $exe $k.PSChildName)) { @{ key = "apppath`t$path"; label = $k.PSChildName; sub = (T 'Introuvable : ' 'Missing: ') + $exe; checked = $true } }
+      }
+    }
+  }
+}
+function Get-RunRows {
+  foreach ($root in $RegRoots.Run) {
+    $k = Get-Item -LiteralPath $root -ErrorAction SilentlyContinue; if (-not $k) { continue }
+    foreach ($n in $k.GetValueNames()) {
+      $exe = Get-ExePath ([string]$k.GetValue($n, $null, 'DoNotExpandEnvironmentNames'))
+      if ($n -and $exe -and (Test-Missing $exe) -and -not (Test-Critical $exe $n)) { @{ key = "runval`t$root`t$n"; label = $n; sub = (T 'Introuvable : ' 'Missing: ') + $exe; checked = $true } }
+    }
+  }
+}
+function Get-ShortcutRoots { "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:ProgramData\Microsoft\Windows\Start Menu", [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory') | Select-Object -Unique }
+function Get-DeadShortcuts {
+  $sh = New-Object -ComObject WScript.Shell
+  foreach ($r in Get-ShortcutRoots) {
+    if (-not (Test-Path -LiteralPath $r)) { continue }
+    $deep = $r -like '*Start Menu'
+    foreach ($f in Get-ChildItem -LiteralPath $r -Filter *.lnk -File -Force -Recurse:$deep -ErrorAction SilentlyContinue) {
+      $t = $sh.CreateShortcut($f.FullName).TargetPath
+      if ($t -and (Test-Missing $t) -and -not (Test-Critical $t $f.BaseName)) { @{ key = $f.FullName; label = $f.BaseName; sub = (T 'Cible introuvable : ' 'Target missing: ') + $t; checked = $true } }
+    }
+  }
+}
+function ConvertTo-RegExe([string]$P) { $P -replace '^HKLM:\\', 'HKLM\' -replace '^HKCU:\\', 'HKCU\' }
+# apply: export, then remove. Nothing is removed unless its export worked. prev = the backup folder, for undo.
+function Remove-RegPicked {
+  $dir = Join-Path $RegBackups (Get-Date -Format 'yyyy-MM-dd_HHmmss'); $st = @{ n = 0; done = @{} }
+  $r = Invoke-Each (Get-PickedKeys) {
+    param($k)
+    $f = $k -split "`t"; $isVal = $f[0] -eq 'runval'
+    $path = $f[1]
+    $okPath = switch ($f[0]) { 'uninstall' { $path -match '(?i)^HK(LM|CU):\\SOFTWARE\\(WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Uninstall\\[^\\]+$' }
+      'apppath' { $path -match '(?i)^HK(LM|CU):\\SOFTWARE\\(WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\App Paths\\[^\\]+$' }
+      'runval' { $RegRoots.Run -contains $path -and $f[2] } default { $false } }
+    if (-not $okPath) { throw 'key not allowed' }
+    if (-not $isVal -and -not (Test-Path -LiteralPath $path)) { throw 'key already gone' }
+    if ($isVal -and -not (Get-RegVal $path $f[2])) { throw 'value already gone' }
+    if (-not $st.done[$path]) {
+      $st.n++; $file = Join-Path $dir ('{0:000}-{1}.reg' -f $st.n, (($path -replace '[^A-Za-z0-9._-]', '_') -replace '_+', '_'))
+      Invoke-Row "reg export $path -> $file" {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        reg export (ConvertTo-RegExe $path) $file /y | Out-Null; if ($LASTEXITCODE -ne 0) { throw "reg export exit $LASTEXITCODE" }
+      }
+      $st.done[$path] = $true
+    }
+    Invoke-Row "remove $path $(if ($isVal) { $f[2] })" { if ($isVal) { Remove-ItemProperty -LiteralPath $path -Name $f[2] } else { Remove-Item -LiteralPath $path -Recurse -Force } }
+  }
+  $r.prev = @{ dir = $dir }
+  Write-Each $r
+}
+# undo: re-import the .reg files of one backup folder (only those that touch Uninstall / App Paths / Run).
+function Restore-RegBackup([string]$Dir) {
+  $root = [IO.Path]::GetFullPath($RegBackups) + '\'; $d = [IO.Path]::GetFullPath($Dir) + '\'
+  if (-not $d.StartsWith($root, 'OrdinalIgnoreCase') -or -not (Test-Path -LiteralPath $d)) { [Console]::Error.WriteLine("no backup folder: $Dir"); exit 1 }
+  $moved = 0; $failed = @()
+  foreach ($f in Get-ChildItem -LiteralPath $d -Filter *.reg -File) {
+    try {
+      $bad = @(Get-Content -LiteralPath $f.FullName -Encoding Unicode | Where-Object { $_ -match '^\[' -and $_ -notmatch $RegHeadRe })
+      if ($bad) { throw 'unexpected key in the file' }
+      Invoke-Row "reg import $($f.FullName)" { reg import $f.FullName | Out-Null; if ($LASTEXITCODE -ne 0) { throw "reg import exit $LASTEXITCODE" } }
+      $moved++
+    } catch { $failed += @{ path = $f.Name; reason = $_.Exception.Message } }
+  }
+  $global:LASTEXITCODE = 0
+  Write-Each @{ moved = $moved; failed = $failed }
+}
+function Remove-ShortcutsPicked {
+  $roots = @(Get-ShortcutRoots)
+  Write-Each (Invoke-Each (Get-PickedKeys) {
+    param($k)
+    if ($k -notlike '*.lnk' -or -not @($roots | Where-Object { $k.StartsWith($_ + '\', 'OrdinalIgnoreCase') })) { throw 'not a shortcut of the Start menu or Desktop' }
+    Invoke-Row "Recycle Bin: $k" { Remove-ToBin $k }
+  })
 }

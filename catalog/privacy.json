@@ -24,15 +24,18 @@
         "en": "Diagnostic data minimal"
       },
       "desc": {
-        "fr": "Le minimum envoyé à Microsoft",
-        "en": "The least possible sent to Microsoft"
+        "fr": "Niveau le plus bas permis par ton édition de Windows (réglage de stratégie)",
+        "en": "The lowest level your Windows edition allows (policy setting)"
       },
       "kind": "toggle",
       "group": "telemetry",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection','AllowTelemetry',0,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection','AllowTelemetry',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection','AllowTelemetry',$null,'DWord'))"
     },
     {
       "id": "diagtrack",
@@ -41,15 +44,18 @@
         "en": "DiagTrack service off"
       },
       "desc": {
-        "fr": "Windows Update continue de marcher",
-        "en": "Windows Update keeps working"
+        "fr": "DiagTrack et dmwappushservice coupés. Windows Update continue de marcher",
+        "en": "DiagTrack and dmwappushservice turned off. Windows Update keeps working"
       },
       "kind": "toggle",
       "group": "telemetry",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "$s=@(Get-Svcs $TelSvcs); if(!$s){'{\"hidden\":true}'}else{@{state=(-not @($s | Where-Object { $_.mode -ne 'disabled' })); note=(($s | ForEach-Object { \"$($_.name):$($_.mode)\" }) -join ' | ')} | ConvertTo-Json -Compress}",
+      "apply": "$cur=@(Get-Svcs $TelSvcs | Where-Object { $_.mode -ne 'disabled' }); foreach($s in $cur){ Set-SvcMode $s.name 'disabled'; Invoke-Change \"stop $($s.name)\" { Stop-Service -Name $s.name -Force -ErrorAction SilentlyContinue } }; @{prev=$cur} | ConvertTo-Json -Compress -Depth 3",
+      "undo": "$ok='auto','delayed-auto','demand','disabled'; $list=if($Prev){@($Prev.prev)}else{@(Get-Svcs $TelSvcs | ForEach-Object { @{name=$_.name;mode=$(if($_.name -eq 'DiagTrack'){'auto'}else{'demand'})} })}; foreach($s in $list){ if(($TelSvcs -contains $s.name) -and ($ok -contains $s.mode)){ Set-SvcMode $s.name $s.mode } }"
     },
     {
       "id": "advertising-id",
@@ -66,7 +72,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo','Enabled',0,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo','Enabled',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo','Enabled',1,'DWord'))"
     },
     {
       "id": "tailored-experiences",
@@ -83,7 +92,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy','TailoredExperiencesWithDiagnosticDataEnabled',0,'DWord'),@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\CloudContent','DisableTailoredExperiencesWithDiagnosticData',1,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy','TailoredExperiencesWithDiagnosticDataEnabled',0,'DWord'),@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\CloudContent','DisableTailoredExperiencesWithDiagnosticData',1,'DWord'))",
+      "undo": "Restore-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy','TailoredExperiencesWithDiagnosticDataEnabled',1,'DWord'),@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\CloudContent','DisableTailoredExperiencesWithDiagnosticData',$null,'DWord'))"
     },
     {
       "id": "activity-history",
@@ -100,7 +112,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','EnableActivityFeed',0,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','PublishUserActivities',0,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','UploadUserActivities',0,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','EnableActivityFeed',0,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','PublishUserActivities',0,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','UploadUserActivities',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','EnableActivityFeed',$null,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','PublishUserActivities',$null,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','UploadUserActivities',$null,'DWord'))"
     },
     {
       "id": "telemetry-tasks",
@@ -109,15 +124,38 @@
         "en": "Telemetry scheduled tasks off"
       },
       "desc": {
-        "fr": "Plus de collecte en tâche de fond",
-        "en": "No more background collection"
+        "fr": "Appraiser, ProgramDataUpdater, Consolidator, UsbCeip, diagnostic énergie",
+        "en": "Appraiser, ProgramDataUpdater, Consolidator, UsbCeip, energy diagnostics"
       },
       "kind": "toggle",
       "group": "telemetry",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "$t=@(Get-TelTasks); if(!$t){'{\"hidden\":true}'}else{@{state=(-not @($t | Where-Object { $_.State -ne 'Disabled' })); note=(($t | ForEach-Object { \"$($_.TaskName):$($_.State)\" }) -join ' | ')} | ConvertTo-Json -Compress}",
+      "apply": "$cur=@(Get-TelTasks | Where-Object { $_.State -ne 'Disabled' } | ForEach-Object { @{path=$_.TaskPath;name=$_.TaskName} }); foreach($t in $cur){ Invoke-Change \"disable task $($t.path)$($t.name)\" { Disable-ScheduledTask -TaskPath $t.path -TaskName $t.name | Out-Null } }; @{prev=$cur} | ConvertTo-Json -Compress -Depth 3",
+      "undo": "$list=if($Prev){@($Prev.prev)}else{@(Get-TelTasks | ForEach-Object { @{path=$_.TaskPath;name=$_.TaskName} })}; foreach($t in $list){ if(@($TelTasks | Where-Object { $_[0] -eq $t.path -and $_[1] -eq $t.name })){ Invoke-Change \"enable task $($t.path)$($t.name)\" { Enable-ScheduledTask -TaskPath $t.path -TaskName $t.name | Out-Null } } }"
+    },
+    {
+      "id": "delivery-optimization",
+      "title": {
+        "fr": "Partage de mises à jour entre PC coupé",
+        "en": "Update sharing between PCs off"
+      },
+      "desc": {
+        "fr": "Optimisation de distribution : Windows n'envoie plus de morceaux de mises à jour à d'autres PC (les mises à jour marchent pareil)",
+        "en": "Delivery Optimization: Windows stops sending update pieces to other PCs (updates work the same)"
+      },
+      "kind": "toggle",
+      "group": "telemetry",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization','DODownloadMode',0,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization','DODownloadMode',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization','DODownloadMode',$null,'DWord'))"
     },
     {
       "id": "ads-start",
@@ -134,7 +172,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SystemPaneSuggestionsEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338388Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SilentInstalledAppsEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','PreInstalledAppsEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','OemPreInstalledAppsEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','Start_IrisRecommendations',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','Start_AccountNotifications',0,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SystemPaneSuggestionsEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338388Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SilentInstalledAppsEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','PreInstalledAppsEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','OemPreInstalledAppsEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','Start_IrisRecommendations',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','Start_AccountNotifications',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SystemPaneSuggestionsEnabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338388Enabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SilentInstalledAppsEnabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','PreInstalledAppsEnabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','OemPreInstalledAppsEnabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','Start_IrisRecommendations',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','Start_AccountNotifications',1,'DWord'))"
     },
     {
       "id": "ads-lockscreen",
@@ -151,7 +192,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','RotatingLockScreenEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','RotatingLockScreenOverlayEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338387Enabled',0,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','RotatingLockScreenEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','RotatingLockScreenOverlayEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338387Enabled',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','RotatingLockScreenEnabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','RotatingLockScreenOverlayEnabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338387Enabled',1,'DWord'))"
     },
     {
       "id": "ads-notifications",
@@ -168,7 +212,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338389Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-310093Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-353694Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-353696Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SoftLandingEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement','ScoobeSystemSettingEnabled',0,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338389Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-310093Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-353694Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-353696Enabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SoftLandingEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement','ScoobeSystemSettingEnabled',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-338389Enabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-310093Enabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-353694Enabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SubscribedContent-353696Enabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager','SoftLandingEnabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement','ScoobeSystemSettingEnabled',1,'DWord'))"
     },
     {
       "id": "bing-search",
@@ -185,7 +232,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search','BingSearchEnabled',0,'DWord'),@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer','DisableSearchBoxSuggestions',1,'DWord')))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search','BingSearchEnabled',0,'DWord'),@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer','DisableSearchBoxSuggestions',1,'DWord'))",
+      "undo": "Restore-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search','BingSearchEnabled',1,'DWord'),@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer','DisableSearchBoxSuggestions',$null,'DWord'))"
     },
     {
       "id": "widgets",
@@ -201,8 +251,11 @@
       "group": "ads",
       "risk": "safe",
       "recommended": true,
-      "reboot": false,
-      "default": true
+      "reboot": true,
+      "default": true,
+      "detect": "if($WinBuild -lt 22000){'{\"hidden\":true}'}else{@{state=(Test-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh','AllowNewsAndInterests',0,'DWord')))} | ConvertTo-Json -Compress}",
+      "apply": "Set-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh','AllowNewsAndInterests',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh','AllowNewsAndInterests',$null,'DWord'))"
     },
     {
       "id": "copilot",
@@ -218,8 +271,11 @@
       "group": "ads",
       "risk": "safe",
       "recommended": true,
-      "reboot": false,
-      "default": true
+      "reboot": true,
+      "default": true,
+      "detect": "if($WinBuild -lt 22621){'{\"hidden\":true}'}else{@{state=(Test-Regs @(@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot','TurnOffWindowsCopilot',1,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot','TurnOffWindowsCopilot',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','ShowCopilotButton',0,'DWord')))} | ConvertTo-Json -Compress}",
+      "apply": "Set-Regs @(@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot','TurnOffWindowsCopilot',1,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot','TurnOffWindowsCopilot',1,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','ShowCopilotButton',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot','TurnOffWindowsCopilot',$null,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot','TurnOffWindowsCopilot',$null,'DWord'),@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced','ShowCopilotButton',1,'DWord'))"
     },
     {
       "id": "recall",
@@ -235,8 +291,11 @@
       "group": "ads",
       "risk": "safe",
       "recommended": true,
-      "reboot": false,
-      "default": true
+      "reboot": true,
+      "default": true,
+      "detect": "if($WinBuild -lt 26100 -or -not (Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction SilentlyContinue)){'{\"hidden\":true}'}else{@{state=(Test-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI','DisableAIDataAnalysis',1,'DWord')))} | ConvertTo-Json -Compress}",
+      "apply": "Set-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI','DisableAIDataAnalysis',1,'DWord'))",
+      "undo": "Restore-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI','DisableAIDataAnalysis',$null,'DWord'))"
     }
   ]
 }

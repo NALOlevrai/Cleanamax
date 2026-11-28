@@ -32,9 +32,9 @@
   "pathsFound": "{n} folder(s) found",
   "scanning": "Scanning: {name} · {s} s",
   "applying": "Applying: {name} · {s} s",
-  "confirmBin": "Folders go to the Recycle Bin: you can restore them.",
-  "movedBin": "{n} folders moved to the Recycle Bin, {f} skipped (in use or too long)",
-  "cleaned": "{n} items cleaned, {f} skipped (in use or too long)",
+  "confirmBin": "Items go to the Recycle Bin: you can restore them.",
+  "movedBin": "{n} items moved to the Recycle Bin, {f} skipped (in use or too long)",
+  "cleaned": "{n} items done, {f} skipped (in use, too long or refused)",
   "showFailed": "Show skipped",
   "scanItemFirst": "Analyse first: {name}"
 }

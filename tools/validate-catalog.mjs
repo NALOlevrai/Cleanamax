@@ -44,7 +44,10 @@ for (const f of files) {
     for (const b of OPTIONAL_BOOLS) if (b in i && typeof i[b] !== 'boolean') err(w, `"${b}" must be true or false`);
     for (const s of SCRIPTS) if (s in i && (typeof i[s] !== 'string' || !i[s].trim())) err(w, `"${s}" must be a non-empty PowerShell string (or removed)`);
     if (i.kind === 'list' && !i.detect) err(w, 'a list needs "detect" returning {"rows":[{"path","bytes"}]}');
-    if (i.kind === 'list' && i.apply) err(w, 'a list is read-only: remove "apply"');
+    if (i.kind === 'list' && i.apply && !i.pick) err(w, 'a list without "pick" is read-only: remove "apply"');
+    if ('pick' in i && (i.kind !== 'list' || !['switch', 'check'].includes(i.pick) || !i.apply)) err(w, '"pick" (switch | check) is for lists with an "apply"');
+    if (i.pick === 'switch' && !i.undo) err(w, 'a "switch" list needs "undo" (turning a row back on)');
+    if (i.irreversible) bilingual(`${w} irreversible`, i.irreversible);
     if (i.kind === 'toggle' && !!i.apply !== !!i.undo) err(w, 'a toggle needs both "apply" and "undo" (or neither, to stay "soon")');
   }
 }

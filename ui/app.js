@@ -19,6 +19,7 @@ const st = {
   mods: [], byId: {}, items: {}, cur: 'home',
   res: {},      // item id -> last detect result
   sel: {},      // item id -> checked / switched on
+  rows: {},     // pick-list item id -> per-row checked / switched on
   scanned: {},  // module id -> true after "Analyser"
   busy: false, reboot: false,
   progress: null, // {title, start, done, total, key} of the item being analysed / applied
@@ -31,7 +32,7 @@ const soon = (i) => ({
   toggle: !(i.apply && i.undo),
   action: !(i.apply || i.url),
   clean: !i.apply,
-  list: !i.detect,
+  list: !i.detect || (!!i.pick && !i.apply),
 })[i.kind];
 
 const opposite = (f) => (f === 'apply' ? 'undo' : 'apply');
@@ -42,6 +43,8 @@ async function detect(i) {
     st.res[i.id] = r.code === 0 && r.stdout ? JSON.parse(r.stdout) : {};
   } catch { st.res[i.id] = {}; }
   if (i.kind === 'toggle' && st.res[i.id].state !== undefined) st.sel[i.id] = st.res[i.id].state;
+  // Pick lists: one switch (state) or checkbox (checked) per row.
+  if (i.pick) st.rows[i.id] = (st.res[i.id].rows ?? []).map((r) => (i.pick === 'switch' ? !!r.state : !!r.checked));
 }
 
 async function scan() {
@@ -74,6 +77,12 @@ function pending() {
         const cur = st.res[i.id]?.state;
         if (cur === undefined ? on : on !== cur) out.push({ i, field: on ? 'apply' : 'undo' });
       }
+      if (i.pick) { // rows that differ from the detected state; "undo" first so that the "apply" entry is the newest in the journal
+        const sel = st.rows[i.id] ?? [], off = [], onn = [];
+        (st.res[i.id]?.rows ?? []).forEach((r, n) => { if (!!sel[n] !== (i.pick === 'switch' && !!r.state)) (sel[n] ? onn : off).push(n); });
+        if (i.pick === 'switch' && onn.length) out.push({ i, field: 'undo', rows: onn });
+        if (i.pick === 'switch' ? off.length : onn.length) out.push({ i, field: 'apply', rows: i.pick === 'switch' ? off : onn });
+      }
     }
   }
   return out;
@@ -83,9 +92,9 @@ async function execute(list) {
   st.busy = true; render();
   const done = [], sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
   const tick = setInterval(renderBar, 1000);
-  for (const { i, field } of list) {
+  for (const { i, field, rows } of list) {
     st.progress = { title: L(i.title), start: Date.now(), done: done.length, total: list.length, key: 'applying' }; renderBar();
-    const r = await backend.run(i, field).catch((e) => ({ code: -1, stderr: String(e) }));
+    const r = await backend.run(i, field, rows).catch((e) => ({ code: -1, stderr: String(e) }));
     if (r.code !== 0) { toast(/scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : t('failed', { name: L(i.title) })); break; }
     try { const o = JSON.parse(r.stdout); if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] }); } catch { /* toggles print nothing */ }
     // Journal entry: how to revert this change later.
@@ -97,12 +106,13 @@ async function execute(list) {
   for (const { i } of done) if (i.detect) await detect(i);
   st.busy = false; render();
   if (done.length) {
-    const undoable = done.filter(({ i, field }) => i[opposite(field)]);
+    // A pick row switched back on is undone by switching it off again, not by the toast (the row numbers move after a new analysis).
+    const undoable = done.filter(({ i, field }) => i[opposite(field)] && !(i.pick && field === 'undo'));
     if (sums.length) {
       const failed = sums.flatMap((s) => s.failed);
       const key = sums.every((s) => s.i.bin) ? 'movedBin' : 'cleaned';
       const rows = failed.map((f) => `<div>${esc(f.path)} <em>${esc(f.reason ?? '')}</em></div>`).join('');
-      toast(t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0) }), null,
+      toast(t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0) }), undoable.length ? () => undo(undoable) : null,
         failed.length ? `<details class="paths"><summary>${t('showFailed')}</summary>${rows}</details>` : '');
     } else toast(t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null);
   }
@@ -121,14 +131,20 @@ async function undo(done) {
   st.busy = false; render(); toast(t('undone'));
 }
 
+const rowLabels = (i, rows) => rows.map((n) => st.res[i.id].rows[n].label).join(', ');
+
 function confirmDialog(list) {
   const d = $('confirm');
-  const lost = list.filter(({ i, field }) => !i[opposite(field)] && !i.bin).map(({ i }) => L(i.title));
+  const lost = list.filter(({ i, field }) => !i[opposite(field)] && !i.bin);
+  const names = (l) => l.map(({ i, rows }) => (rows ? rowLabels(i, rows) : L(i.title))).join(', ');
+  const own = lost.filter(({ i }) => i.irreversible); // items that say it in their own words (e.g. "reinstallable from the Store")
+  const rowsOf = ({ i, rows }) => (rows ? `<ul>${rows.map((n) => `<li>${esc(st.res[i.id].rows[n].label)}</li>`).join('')}</ul>` : '');
   d.innerHTML = `<form method="dialog"><h2>${t('confirmTitle')}</h2>
-    <ul>${list.map(({ i }) => `<li>${esc(L(i.title))}</li>`).join('')}</ul>
+    <ul>${list.map((e) => `<li>${esc(L(e.i.title))}${rowsOf(e)}</li>`).join('')}</ul>
     ${list.some(({ i }) => i.reboot) ? `<p class="note">${t('confirmRebootNote')}</p>` : ''}
     ${list.some(({ i }) => i.bin) ? `<p class="note">${t('confirmBin')}</p>` : ''}
-    ${lost.length ? `<p class="note">${esc(t('confirmIrreversible', { names: lost.join(', ') }))}</p>` : ''}
+    ${lost.length > own.length ? `<p class="note">${esc(t('confirmIrreversible', { names: names(lost.filter(({ i }) => !i.irreversible)) }))}</p>` : ''}
+    ${own.map((e) => `<p class="note">${esc(L(e.i.irreversible).replace('{names}', names([e])))}</p>`).join('')}
     <div class="btns"><button class="btn" value="cancel">${t('cancel')}</button><button class="btn primary" value="ok" autofocus>${t('confirmOk')}</button></div></form>`;
   d.returnValue = ''; // Esc keeps the previous value, which would read as "ok"
   return new Promise((res) => { d.onclose = () => res(d.returnValue === 'ok'); d.showModal(); });
@@ -172,6 +188,16 @@ function extra(i) {
 
 // Read-only list items: one row per {path, bytes}, with an "Ouvrir" button.
 function listRows(i) {
+  if (i.pick) { // a switch (on = as detected) or a checkbox per row, no "Ouvrir"
+    const sel = st.rows[i.id] ?? [];
+    return (st.res[i.id]?.rows ?? []).map((r, n) => {
+      const name = esc(r.label);
+      const ctl = i.pick === 'switch'
+        ? `<button class="switch" role="switch" aria-checked="${!!sel[n]}" aria-label="${name}" data-row="${i.id}" data-n="${n}"></button>`
+        : `<input type="checkbox" data-row="${i.id}" data-n="${n}" aria-label="${name}"${sel[n] ? ' checked' : ''}>`;
+      return `<div class="row lrow">${i.pick === 'check' ? ctl : ''}<div class="txt"><div class="title">${name}</div><div class="desc" title="${esc(r.sub ?? '')}">${esc(r.sub ?? '')}</div></div>${i.pick === 'switch' ? ctl : ''}</div>`;
+    }).join('');
+  }
   return (st.res[i.id]?.rows ?? []).map((r, n) => `<div class="row lrow"><div class="txt p" title="${esc(r.path)}">${esc(r.path)}</div><span class="val">${fmt(r.bytes)}</span><button class="btn" data-reveal="${i.id}" data-n="${n}">${t('open')}</button></div>`).join('');
 }
 
@@ -221,7 +247,7 @@ function render() {
 }
 
 function renderBar() {
-  const n = pending().length;
+  const n = pending().reduce((s, e) => s + (e.rows?.length ?? 1), 0);
   const scanned = st.cur === 'home' ? st.mods.some((x) => st.scanned[x.id]) : st.scanned[st.cur];
   const p = st.busy && st.progress;
   const info = p ? t(p.key, { name: p.title, s: Math.floor((Date.now() - p.start) / 1000) }) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
@@ -232,10 +258,11 @@ function renderBar() {
 }
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act],[data-reveal]');
+  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act],[data-reveal],[data-row]');
   if (!el || el.disabled) return;
-  const { nav, toggle, run, act, reveal, n } = el.dataset;
-  if (reveal) backend.reveal(st.res[reveal]?.rows?.[n]?.path).catch(() => {});
+  const { nav, toggle, run, act, reveal, row: pickId, n } = el.dataset;
+  if (pickId) { st.rows[pickId][n] = !st.rows[pickId][n]; render(); }
+  else if (reveal) backend.reveal(st.res[reveal]?.rows?.[n]?.path).catch(() => {});
   else if (nav) { st.cur = nav; render(); }
   else if (toggle) { st.sel[toggle] = !st.sel[toggle]; render(); }
   else if (run) {

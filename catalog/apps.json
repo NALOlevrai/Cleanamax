@@ -7,12 +7,79 @@
     "en": "Apps & startup"
   },
   "groups": {
-    "tools": {
-      "fr": "Outils",
-      "en": "Tools"
+    "startup": {
+      "fr": "Au démarrage de Windows",
+      "en": "At Windows startup"
+    },
+    "apps": {
+      "fr": "Applications",
+      "en": "Apps"
     }
   },
   "items": [
+    {
+      "id": "startup-apps",
+      "title": {
+        "fr": "Applis lancées avec Windows",
+        "en": "Apps started with Windows"
+      },
+      "desc": {
+        "fr": "Même réglage que le Gestionnaire des tâches : coupe ce qui ralentit le démarrage (Windows et sécurité cachés)",
+        "en": "Same switch as Task Manager: turn off what slows startup (Windows and security entries hidden)"
+      },
+      "kind": "list",
+      "group": "startup",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "switch",
+      "detect": "Write-ListRows (Get-StartupRows)",
+      "apply": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-StartupKey $k $false })",
+      "undo": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-StartupKey $k $true })"
+    },
+    {
+      "id": "startup-tasks",
+      "title": {
+        "fr": "Tâches planifiées à l'ouverture de session",
+        "en": "Scheduled tasks at sign-in"
+      },
+      "desc": {
+        "fr": "Seulement celles qui ne viennent pas de Microsoft",
+        "en": "Only the ones that do not come from Microsoft"
+      },
+      "kind": "list",
+      "group": "startup",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "switch",
+      "detect": "Write-ListRows (Get-TaskRows)",
+      "apply": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-TaskKey $k $false })",
+      "undo": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-TaskKey $k $true })"
+    },
+    {
+      "id": "startup-services",
+      "title": {
+        "fr": "Services lancés avec Windows",
+        "en": "Services started with Windows"
+      },
+      "desc": {
+        "fr": "Hors Microsoft et sécurité. Coupé = démarrage manuel : le service reste lançable à la demande",
+        "en": "Not Microsoft or security. Off = manual start: the service can still be started on demand"
+      },
+      "kind": "list",
+      "group": "startup",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "switch",
+      "detect": "Write-ListRows (Get-SvcRows)",
+      "apply": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-SvcKey $k $false })",
+      "undo": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-SvcKey $k $true })"
+    },
     {
       "id": "bloatware",
       "title": {
@@ -20,15 +87,22 @@
         "en": "Preinstalled bloatware"
       },
       "desc": {
-        "fr": "Liste à cocher, réinstallables depuis le Store",
-        "en": "Tick-list, reinstallable from the Store"
+        "fr": "Coche ce que tu veux retirer. Pas d'annulation ici : réinstallable depuis le Microsoft Store",
+        "en": "Tick what to remove. No undo here: reinstallable from the Microsoft Store"
       },
-      "kind": "action",
-      "group": "tools",
+      "kind": "list",
+      "group": "apps",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "irreversible": {
+        "fr": "Pas d'annulation dans Cleanamax (réinstallable depuis le Microsoft Store) : {names}.",
+        "en": "No undo in Cleanamax (reinstallable from the Microsoft Store): {names}."
+      },
+      "detect": "Get-BloatRows",
+      "apply": "Write-Each (Invoke-Each (Get-Targets) { param($k) Remove-BloatKey $k })"
     },
     {
       "id": "uninstaller",
@@ -37,62 +111,11 @@
         "en": "Full uninstaller"
       },
       "desc": {
-        "fr": "Le programme et ses restes",
-        "en": "The program and its leftovers"
+        "fr": "Le programme et ses restes : pas encore fait",
+        "en": "The program and its leftovers: not built yet"
       },
       "kind": "action",
-      "group": "tools",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "startup-apps",
-      "title": {
-        "fr": "Applis au démarrage",
-        "en": "Startup apps"
-      },
-      "desc": {
-        "fr": "Choisis ce qui se lance avec Windows",
-        "en": "Choose what starts with Windows"
-      },
-      "kind": "action",
-      "group": "tools",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "startup-tasks",
-      "title": {
-        "fr": "Tâches planifiées",
-        "en": "Scheduled tasks"
-      },
-      "desc": {
-        "fr": "Style Autoruns",
-        "en": "Autoruns-style"
-      },
-      "kind": "action",
-      "group": "tools",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "startup-services",
-      "title": {
-        "fr": "Services",
-        "en": "Services"
-      },
-      "desc": {
-        "fr": "Style Autoruns",
-        "en": "Autoruns-style"
-      },
-      "kind": "action",
-      "group": "tools",
+      "group": "apps",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
@@ -109,7 +132,7 @@
         "en": "\"What is this, can I delete it?\" (optional download)"
       },
       "kind": "action",
-      "group": "tools",
+      "group": "apps",
       "risk": "safe",
       "recommended": false,
       "reboot": false,

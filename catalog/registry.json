@@ -24,15 +24,19 @@
         "en": "Uninstalled programs still listed"
       },
       "desc": {
-        "fr": "Aucun gain de vitesse, juste du rangement",
-        "en": "No speed gain, just tidiness"
+        "fr": "Plus de programme ni de dossier. Aucun gain de vitesse, juste du rangement",
+        "en": "No program or folder left. No speed gain, just tidiness"
       },
-      "kind": "clean",
+      "kind": "list",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "detect": "Write-ListRows (Get-KeyRows 'Uninstall')",
+      "apply": "Remove-RegPicked",
+      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir"
     },
     {
       "id": "reg-run-paths",
@@ -41,15 +45,19 @@
         "en": "Broken Run / App Paths entries"
       },
       "desc": {
-        "fr": "Pointent vers des fichiers absents",
-        "en": "Point to missing files"
+        "fr": "Démarrage (Run) et chemins d'applis qui pointent vers des fichiers absents",
+        "en": "Startup (Run) and app-path entries pointing to missing files"
       },
-      "kind": "clean",
+      "kind": "list",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "detect": "Write-ListRows (@(Get-RunRows) + @(Get-KeyRows 'AppPaths'))",
+      "apply": "Remove-RegPicked",
+      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir"
     },
     {
       "id": "reg-dead-shortcuts",
@@ -58,15 +66,19 @@
         "en": "Dead shortcuts"
       },
       "desc": {
-        "fr": "Pointent vers des fichiers absents",
-        "en": "Point to missing files"
+        "fr": "Menu Démarrer et Bureau : vont à la corbeille",
+        "en": "Start menu and Desktop: sent to the Recycle Bin"
       },
-      "kind": "clean",
+      "kind": "list",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "bin": true,
+      "detect": "Write-ListRows (Get-DeadShortcuts)",
+      "apply": "Remove-ShortcutsPicked"
     },
     {
       "id": "reg-backup",
@@ -75,10 +87,10 @@
         "en": ".reg backup"
       },
       "desc": {
-        "fr": "Faite automatiquement avant chaque nettoyage",
-        "en": "Made automatically before each cleanup"
+        "fr": "Chaque nettoyage exporte d'abord les clés dans %APPDATA%\\Cleanamax\\backups\\<date>",
+        "en": "Every cleanup first exports the keys to %APPDATA%\\Cleanamax\\backups\\<date>"
       },
-      "kind": "action",
+      "kind": "info",
       "group": "tools",
       "risk": "safe",
       "recommended": false,
@@ -88,19 +100,20 @@
     {
       "id": "reg-restore",
       "title": {
-        "fr": "Restaurer une sauvegarde",
-        "en": "Restore a backup"
+        "fr": "Restaurer la dernière sauvegarde",
+        "en": "Restore the last backup"
       },
       "desc": {
-        "fr": "Revient en arrière",
-        "en": "Rolls back"
+        "fr": "Remet les clés du dernier nettoyage du registre (fichiers .reg)",
+        "en": "Puts back the keys of the last registry cleanup (.reg files)"
       },
       "kind": "action",
       "group": "tools",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "apply": "$d=Get-ChildItem -LiteralPath $RegBackups -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1; if(!$d){ [Console]::Error.WriteLine('no backup'); exit 1 }; Restore-RegBackup $d.FullName"
     }
   ]
 }

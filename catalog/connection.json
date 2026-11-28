@@ -120,23 +120,6 @@
       "default": false
     },
     {
-      "id": "delivery-optimization",
-      "title": {
-        "fr": "Optimisation de distribution coupée",
-        "en": "Delivery Optimization off"
-      },
-      "desc": {
-        "fr": "Windows n'envoie plus de mises à jour à d'autres PC",
-        "en": "Windows stops sharing updates with other PCs"
-      },
-      "kind": "toggle",
-      "group": "network",
-      "risk": "safe",
-      "recommended": true,
-      "reboot": false,
-      "default": true
-    },
-    {
       "id": "nic-power-saving",
       "title": {
         "fr": "Économie d'énergie de la carte réseau coupée",

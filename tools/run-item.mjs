@@ -1,5 +1,6 @@
 // Run one catalog script the way main.rs does and print its output and time.
-// Usage: node tools/run-item.mjs <item-id> [detect|apply|undo] [--dry]
+// Usage: node tools/run-item.mjs <item-id> [detect|apply|undo] [--dry] [--only=<text>]
+// Items with "pick" (rows): --only picks the rows whose key contains <text> (apply needs it unless --dry; undo without it works from the saved prev, like the toast).
 // Real run: apply really changes your PC. --dry: apply/undo only print what they would change ("[dry] ..." on stderr), nothing is written.
 // What an apply replaced ({"prev":...}) is kept in the temp folder so a later undo restores it, like the app's journal does. Items with "bin": true apply only to what a detect found just before (like the app).
 import fs from 'node:fs';
@@ -10,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dry = process.argv.includes('--dry');
-const [id, action = 'detect'] = process.argv.slice(2).filter((a) => a !== '--dry');
+const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7);
+const [id, action = 'detect'] = process.argv.slice(2).filter((a) => a !== '--dry' && !a.startsWith('--only='));
 const cat = fs.readdirSync(path.join(root, 'catalog')).map((f) => JSON.parse(fs.readFileSync(path.join(root, 'catalog', f), 'utf8')));
 const item = cat.flatMap((m) => m.items).find((i) => i.id === id);
 if (!item?.[action]) { console.error(`no ${action} script for "${id}"`); process.exit(1); }
@@ -25,7 +27,12 @@ const run = (script, hex = '') => spawnSync('powershell', ['-NoProfile', '-NonIn
 let hex = '';
 if (action === 'undo' && fs.existsSync(prevFile)) hex = `$PrevHex='${Buffer.from(fs.readFileSync(prevFile, 'utf8')).toString('hex')}'
 `;
-if (item.bin && action === 'apply') {
+if (item.pick && action !== 'detect' && (only !== undefined || action === 'apply')) {
+  if (action === 'apply' && only === undefined && !dry) { console.error('real apply on a pick list needs --only=<text>'); process.exit(1); }
+  const keys = (JSON.parse(run(item.detect).stdout).rows ?? []).map((r) => r.key).filter((k) => k.includes(only ?? ''));
+  hex += `$AnalysedHex='${Buffer.from(keys.join('\n')).toString('hex')}'\n`;
+  console.error(`${action} on ${keys.length} picked row(s)`);
+} else if (item.bin && action === 'apply') {
   const paths = JSON.parse(run(item.detect).stdout).paths ?? [];
   hex = `$AnalysedHex='${Buffer.from(paths.join("\n")).toString('hex')}'\n`;
   console.error(`apply on ${paths.length} analysed folder(s)`);

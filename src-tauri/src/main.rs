@@ -79,6 +79,19 @@ fn last_prev_hex(item_id: &str) -> Option<String> {
 /// A folder a clean may touch: absolute local path (see reveal_ok), below a drive root, still existing.
 fn trash_ok(p: &str) -> bool { reveal_ok(p) && std::path::Path::new(p).components().count() > 2 }
 
+/// The "key" of every row of a detect result (items with "pick"). Keys with a newline would break the hand-over, so they are dropped.
+fn detected_keys(stdout: &str) -> Vec<String> {
+    serde_json::from_str::<serde_json::Value>(stdout).ok()
+        .and_then(|v| v["rows"].as_array().cloned()).unwrap_or_default()
+        .iter().map(|r| r["key"].as_str().filter(|k| !k.contains('\n')).unwrap_or("").to_string()).collect()
+}
+
+/// The keys of the rows the UI picked (row numbers into the last detect). Numbers out of range or empty keys are dropped; a bin item keeps only valid folders/files.
+fn pick_keys(keys: &[String], rows: &[usize], bin: bool) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    rows.iter().filter(|n| seen.insert(**n)).filter_map(|n| keys.get(*n)).filter(|k| !k.is_empty() && (!bin || trash_ok(k))).cloned().collect()
+}
+
 /// The "paths" of a detect result that pass trash_ok.
 fn detected_paths(stdout: &str) -> Vec<String> {
     serde_json::from_str::<serde_json::Value>(stdout).ok()
@@ -88,13 +101,23 @@ fn detected_paths(stdout: &str) -> Vec<String> {
 
 /// Run one catalog script: action is "detect", "apply" or "undo".
 /// Items with "bin": true: detect remembers its paths here; apply works on those paths only, and refuses without a detect.
+/// Items with "pick" (lists with a switch or a checkbox per row): detect remembers the row keys; apply/undo get `rows` (row numbers, never text) and work on those keys only.
+/// A pick undo without `rows` (the "Annuler" toast) works from the journal's prev.
 #[tauri::command]
-async fn run_item(item_id: String, action: String) -> Result<PsResult, String> {
+async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> Result<PsResult, String> {
     if !["detect", "apply", "undo"].contains(&action.as_str()) { return Err("bad action".into()); }
     let item = find_item(&item_id)?;
     let script = item[action.as_str()].as_str().ok_or("item has no such script")?;
     let bin = item["bin"] == true;
-    let hex = if bin && action == "apply" {
+    let pick = item["pick"].is_string();
+    if rows.is_some() && !(pick && action != "detect") { return Err("bad rows".into()); }
+    let hex = if pick && action != "detect" && rows.is_some() {
+        let all = analysed().lock().unwrap();
+        let keys = pick_keys(all.get(&item_id).ok_or("scan first")?, rows.as_deref().unwrap_or_default(), bin);
+        if keys.is_empty() { return Err("nothing picked".into()); }
+        Some(keys.join("\n").bytes().map(|b| format!("{b:02x}")).collect::<String>())
+    } else if pick && action == "apply" { return Err("pick rows first".into());
+    } else if bin && action == "apply" {
         let paths: Vec<String> = analysed().lock().unwrap().get(&item_id).ok_or("scan first")?
             .iter().filter(|p| trash_ok(p)).cloned().collect();
         Some(paths.join("\n").bytes().map(|b| format!("{b:02x}")).collect::<String>())
@@ -107,8 +130,8 @@ async fn run_item(item_id: String, action: String) -> Result<PsResult, String> {
             pending_prev().lock().unwrap().insert(item_id.clone(), p);
         }
     }
-    if bin && action == "detect" && res.code == 0 {
-        analysed().lock().unwrap().insert(item_id, detected_paths(&res.stdout));
+    if (bin || pick) && action == "detect" && res.code == 0 {
+        analysed().lock().unwrap().insert(item_id, if pick { detected_keys(&res.stdout) } else { detected_paths(&res.stdout) });
     }
     Ok(res)
 }
@@ -204,8 +227,26 @@ mod tests {
     }
     #[test]
     fn bin_apply_needs_a_scan() {
-        let r = tauri::async_runtime::block_on(run_item("dev-package-caches".into(), "apply".into()));
+        let r = tauri::async_runtime::block_on(run_item("dev-package-caches".into(), "apply".into(), None));
         assert_eq!(r.err().as_deref(), Some("scan first"));
+    }
+    #[test]
+    fn pick_apply_needs_rows_and_a_scan() {
+        let run = |a: &str, rows: Option<Vec<usize>>| tauri::async_runtime::block_on(run_item("startup-apps".into(), a.into(), rows)).err();
+        assert_eq!(run("apply", None).as_deref(), Some("pick rows first"));
+        assert_eq!(run("apply", Some(vec![0])).as_deref(), Some("scan first"));
+        assert_eq!(run("detect", Some(vec![0])).as_deref(), Some("bad rows"));
+        let r = tauri::async_runtime::block_on(run_item("temp-user".into(), "apply".into(), Some(vec![0])));
+        assert_eq!(r.err().as_deref(), Some("bad rows"));
+    }
+    #[test]
+    fn picked_rows_are_keys_of_the_last_detect() {
+        let keys: Vec<String> = ["a\tb", "", r"C:\Windows", "../x"].map(String::from).to_vec();
+        assert_eq!(pick_keys(&keys, &[0, 0, 1, 9], false), vec!["a\tb".to_string()]);
+        assert_eq!(pick_keys(&keys, &[0, 2, 3], true), vec![r"C:\Windows".to_string()]);
+        let out = r#"{"rows":[{"key":"x\ty"},{"key":"bad\nkey"},{"label":"no key"}]}"#;
+        assert_eq!(detected_keys(out), vec!["x\ty".to_string(), String::new(), String::new()]);
+        assert!(detected_keys("not json").is_empty());
     }
     #[test]
     fn toggles_have_apply_and_undo() {
