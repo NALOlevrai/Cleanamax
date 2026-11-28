@@ -1,0 +1,119 @@
+{
+  "id": "apps",
+  "icon": "<rect x=\"4\" y=\"4\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"13\" y=\"4\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"4\" y=\"13\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"13\" y=\"13\" width=\"7\" height=\"7\" rx=\"1.5\"/>",
+  "order": 7,
+  "title": {
+    "fr": "Applis & démarrage",
+    "en": "Apps & startup"
+  },
+  "groups": {
+    "tools": {
+      "fr": "Outils",
+      "en": "Tools"
+    }
+  },
+  "items": [
+    {
+      "id": "bloatware",
+      "title": {
+        "fr": "Applis inutiles préinstallées",
+        "en": "Preinstalled bloatware"
+      },
+      "desc": {
+        "fr": "Liste à cocher, réinstallables depuis le Store",
+        "en": "Tick-list, reinstallable from the Store"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "uninstaller",
+      "title": {
+        "fr": "Désinstalleur complet",
+        "en": "Full uninstaller"
+      },
+      "desc": {
+        "fr": "Le programme et ses restes",
+        "en": "The program and its leftovers"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "startup-apps",
+      "title": {
+        "fr": "Applis au démarrage",
+        "en": "Startup apps"
+      },
+      "desc": {
+        "fr": "Choisis ce qui se lance avec Windows",
+        "en": "Choose what starts with Windows"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "startup-tasks",
+      "title": {
+        "fr": "Tâches planifiées",
+        "en": "Scheduled tasks"
+      },
+      "desc": {
+        "fr": "Style Autoruns",
+        "en": "Autoruns-style"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "startup-services",
+      "title": {
+        "fr": "Services",
+        "en": "Services"
+      },
+      "desc": {
+        "fr": "Style Autoruns",
+        "en": "Autoruns-style"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "local-ai-explain",
+      "title": {
+        "fr": "L'IA locale explique",
+        "en": "Local AI explains"
+      },
+      "desc": {
+        "fr": "« C'est quoi, je peux supprimer ? » (téléchargement optionnel)",
+        "en": "\"What is this, can I delete it?\" (optional download)"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

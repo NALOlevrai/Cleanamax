@@ -1,0 +1,174 @@
+{
+  "id": "connection",
+  "icon": "<path d=\"M3 9a14 14 0 0 1 18 0M6 12.5a9 9 0 0 1 12 0M9 16a4.5 4.5 0 0 1 6 0\"/><circle cx=\"12\" cy=\"19\" r=\"1\"/>",
+  "order": 5,
+  "title": {
+    "fr": "Connexion",
+    "en": "Connection"
+  },
+  "groups": {
+    "network": {
+      "fr": "Réseau",
+      "en": "Network"
+    },
+    "dns": {
+      "fr": "DNS",
+      "en": "DNS"
+    }
+  },
+  "items": [
+    {
+      "id": "network-repair",
+      "title": {
+        "fr": "Réparer le réseau",
+        "en": "Repair network"
+      },
+      "desc": {
+        "fr": "Vide le DNS, réinitialise winsock et IP (redémarrage)",
+        "en": "Flushes DNS, resets winsock and IP (reboot)"
+      },
+      "kind": "action",
+      "group": "network",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": true,
+      "default": false
+    },
+    {
+      "id": "dns-benchmark",
+      "title": {
+        "fr": "Comparer les DNS",
+        "en": "Compare DNS servers"
+      },
+      "desc": {
+        "fr": "Cloudflare, Google, Quad9, AdGuard, ta box : moyenne, min-max et verdict",
+        "en": "Cloudflare, Google, Quad9, AdGuard, your router: average, min-max and verdict"
+      },
+      "kind": "action",
+      "group": "dns",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "doh-check",
+      "title": {
+        "fr": "DNS chiffré (DoH)",
+        "en": "Encrypted DNS (DoH)"
+      },
+      "desc": {
+        "fr": "Vérifie si tes requêtes DNS sont chiffrées",
+        "en": "Checks whether your DNS queries are encrypted"
+      },
+      "kind": "check",
+      "group": "dns",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "dns-fastest",
+      "title": {
+        "fr": "Utiliser le plus rapide",
+        "en": "Use the fastest"
+      },
+      "desc": {
+        "fr": "Applique le meilleur DNS du test",
+        "en": "Applies the best DNS from the test"
+      },
+      "kind": "action",
+      "group": "dns",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "dns-router",
+      "title": {
+        "fr": "Revenir au DNS de la box",
+        "en": "Back to router DNS"
+      },
+      "desc": {
+        "fr": "Annule tout changement de DNS",
+        "en": "Reverts any DNS change"
+      },
+      "kind": "action",
+      "group": "dns",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "speed-test",
+      "title": {
+        "fr": "Ping et débit",
+        "en": "Ping and speed"
+      },
+      "desc": {
+        "fr": "Test rapide de ta connexion",
+        "en": "Quick test of your connection"
+      },
+      "kind": "action",
+      "group": "network",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "delivery-optimization",
+      "title": {
+        "fr": "Optimisation de distribution coupée",
+        "en": "Delivery Optimization off"
+      },
+      "desc": {
+        "fr": "Windows n'envoie plus de mises à jour à d'autres PC",
+        "en": "Windows stops sharing updates with other PCs"
+      },
+      "kind": "toggle",
+      "group": "network",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "nic-power-saving",
+      "title": {
+        "fr": "Économie d'énergie de la carte réseau coupée",
+        "en": "NIC power saving off"
+      },
+      "desc": {
+        "fr": "Évite les micro-coupures",
+        "en": "Avoids tiny drops"
+      },
+      "kind": "toggle",
+      "group": "network",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "tip-ublock",
+      "title": {
+        "fr": "Astuce : uBlock Origin Lite",
+        "en": "Tip: uBlock Origin Lite"
+      },
+      "desc": {
+        "fr": "Mieux qu'un DNS bloqueur de pubs",
+        "en": "Better than an ad-blocking DNS"
+      },
+      "kind": "info",
+      "group": "network",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

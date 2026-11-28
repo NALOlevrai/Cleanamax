@@ -1,0 +1,85 @@
+{
+  "id": "repair",
+  "icon": "<path d=\"M14.5 6.5a4 4 0 0 0 4.9 4.9l-9.4 9.4a2 2 0 0 1-3-3l9.4-9.4a4 4 0 0 0-1.9-1.9z\"/>",
+  "order": 10,
+  "title": {
+    "fr": "Réparation",
+    "en": "Repair"
+  },
+  "groups": {
+    "tools": {
+      "fr": "Outils",
+      "en": "Tools"
+    }
+  },
+  "items": [
+    {
+      "id": "sfc",
+      "title": {
+        "fr": "Vérifier les fichiers Windows",
+        "en": "Check Windows files"
+      },
+      "desc": {
+        "fr": "sfc /scannow",
+        "en": "sfc /scannow"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": true,
+      "default": false
+    },
+    {
+      "id": "dism-restore",
+      "title": {
+        "fr": "Réparer l'image Windows",
+        "en": "Repair the Windows image"
+      },
+      "desc": {
+        "fr": "DISM /RestoreHealth",
+        "en": "DISM /RestoreHealth"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "winget-upgrade",
+      "title": {
+        "fr": "Mettre à jour les applis",
+        "en": "Update apps"
+      },
+      "desc": {
+        "fr": "winget upgrade --all",
+        "en": "winget upgrade --all"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "drivers-info",
+      "title": {
+        "fr": "Pilotes",
+        "en": "Drivers"
+      },
+      "desc": {
+        "fr": "Pas de mise à jour auto : ouvre l'appli du fabricant de ta carte graphique",
+        "en": "No auto-update: opens your GPU vendor app"
+      },
+      "kind": "info",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

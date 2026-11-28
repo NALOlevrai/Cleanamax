@@ -1,0 +1,15 @@
+{
+  "name": "cleanamax",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "check": "node tools/validate-catalog.mjs",
+    "preview": "node tools/preview.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

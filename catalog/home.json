@@ -1,0 +1,52 @@
+{
+  "id": "home",
+  "icon": "<path d=\"M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z\"/>",
+  "order": 0,
+  "title": {
+    "fr": "Accueil",
+    "en": "Home"
+  },
+  "groups": {
+    "summary": {
+      "fr": "Résumé",
+      "en": "Summary"
+    }
+  },
+  "items": [
+    {
+      "id": "home-free-space",
+      "title": {
+        "fr": "Espace libre sur C:",
+        "en": "Free space on C:"
+      },
+      "desc": {
+        "fr": "Alerte sous 10 %",
+        "en": "Warns under 10%"
+      },
+      "kind": "check",
+      "group": "summary",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "detect": "$d=Get-PSDrive C; @{bytes=[int64]$d.Free; ok=(($d.Free/($d.Used+$d.Free)) -gt 0.1)} | ConvertTo-Json -Compress"
+    },
+    {
+      "id": "freed-total",
+      "title": {
+        "fr": "Libéré depuis le début",
+        "en": "Freed since the start"
+      },
+      "desc": {
+        "fr": "Total de tout ce que Cleanamax a nettoyé",
+        "en": "Total of everything Cleanamax cleaned"
+      },
+      "kind": "info",
+      "group": "summary",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

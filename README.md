@@ -1,0 +1,69 @@
+# Cleanamax
+
+Free Windows cleaner and optimizer by LAON Studio. Tauri v2 app: plain HTML/CSS/JS frontend, tiny Rust side.
+Every feature is one entry in `catalog/`. The UI is generated from it.
+
+## Run
+
+Needs Node, Rust (MSVC toolchain) and WebView2.
+
+```
+npm install
+npm run dev       # the desktop app
+npm run build     # installer in src-tauri/target/release/bundle
+npm run check     # validate the catalog
+npm run preview   # browser preview at http://localhost:5173 (fake data, changes nothing)
+```
+
+## Layout
+
+- `catalog/<module>.json`: modules and their items. The only place to add or edit features.
+- `ui/`: frontend (`app.js` builds the screens, `i18n/` holds the app strings, `fake-backend.js` is the browser-preview fake).
+- `src-tauri/src/main.rs`: four commands (run PowerShell, read catalog, write journal, open https link). No feature logic.
+- `tools/`: `validate-catalog.mjs`, `new-item.mjs`, `preview.mjs`.
+
+Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, itemId, undo}`.
+
+## How to add a feature
+
+1. `node tools/new-item.mjs performance my-new-setting` (appends a template item), or copy any item in `catalog/performance.json`.
+2. Fill the fields, then `npm run check`.
+
+Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the grey line), `kind`, `group` (must exist in the module's `groups`), `risk`, `recommended`, `reboot`, `default`, and the PowerShell scripts.
+
+| kind | looks like | needs |
+|---|---|---|
+| `toggle` | switch | `apply` (turn on) and `undo` (turn off); `detect` returns `{"state":true}` |
+| `clean` | checkbox + size | `apply`; `detect` returns `{"bytes":123,"count":4}` |
+| `check` | read-only value | `detect` returns `{"text":"..."}` or `{"bytes":123}`, plus optional `"ok":true/false` (green/orange) |
+| `action` | "Run" button | `apply` (or `url` to open an https link) |
+| `info` | plain text | nothing |
+
+An item without the scripts its kind needs shows as "soon" and is disabled. `default` is the starting position before the first analysis; after "Analyser", toggles show the real Windows state.
+
+Full example (a working toggle):
+
+```json
+{
+  "id": "game-mode",
+  "title": { "fr": "Mode Jeu de Windows", "en": "Windows Game Mode" },
+  "desc": { "fr": "Priorité aux jeux, moins de tâches de fond", "en": "Priority to games, fewer background tasks" },
+  "kind": "toggle",
+  "group": "auto",
+  "risk": "safe",
+  "recommended": true,
+  "reboot": false,
+  "default": true,
+  "detect": "$v=(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue).AutoGameModeEnabled; if($null -eq $v){$v=1}; @{state=($v -eq 1)} | ConvertTo-Json -Compress",
+  "apply": "Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Type DWord -Value 1",
+  "undo": "Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Type DWord -Value 0"
+}
+```
+
+New module: add `catalog/<id>.json` (`id` = file name, `icon` = inner SVG markup, `order`, `title`, `groups`, `items`).
+
+## Notes
+
+- Nothing runs at startup. Detect scripts run only on "Analyser".
+- TODO: admin elevation (see the comment in `main.rs`). Items needing admin rights will fail until then.
+- Not built yet: journal screen, "freed since the start" counter, settings export/import, restore point before cleaning.

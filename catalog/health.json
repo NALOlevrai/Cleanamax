@@ -1,0 +1,227 @@
+{
+  "id": "health",
+  "icon": "<path d=\"M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z\"/>",
+  "order": 9,
+  "title": {
+    "fr": "Santé",
+    "en": "Health"
+  },
+  "groups": {
+    "checks": {
+      "fr": "Contrôles",
+      "en": "Checks"
+    },
+    "measures": {
+      "fr": "Mesures",
+      "en": "Measures"
+    }
+  },
+  "items": [
+    {
+      "id": "disk-free",
+      "title": {
+        "fr": "Espace libre sur C:",
+        "en": "Free space on C:"
+      },
+      "desc": {
+        "fr": "Alerte sous 10 %",
+        "en": "Warns under 10%"
+      },
+      "kind": "check",
+      "group": "checks",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "detect": "$d=Get-PSDrive C; @{bytes=[int64]$d.Free; ok=(($d.Free/($d.Used+$d.Free)) -gt 0.1)} | ConvertTo-Json -Compress"
+    },
+    {
+      "id": "ram-speed",
+      "title": {
+        "fr": "Vitesse de la RAM",
+        "en": "RAM speed"
+      },
+      "desc": {
+        "fr": "Sous sa vitesse annoncée : XMP / EXPO sans doute coupé dans le BIOS",
+        "en": "Below rated speed: XMP / EXPO probably off in BIOS"
+      },
+      "kind": "check",
+      "group": "checks",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "detect": "$m=Get-CimInstance Win32_PhysicalMemory | Select-Object -First 1; @{text=('{0} / {1} MT/s' -f $m.ConfiguredClockSpeed,$m.Speed); ok=($m.ConfiguredClockSpeed -ge $m.Speed)} | ConvertTo-Json -Compress"
+    },
+    {
+      "id": "rebar",
+      "title": {
+        "fr": "Resizable BAR",
+        "en": "Resizable BAR"
+      },
+      "desc": {
+        "fr": "Souvent coupé dans le BIOS : le plus gros gain de FPS réel",
+        "en": "Often off in BIOS: the biggest real FPS gain"
+      },
+      "kind": "check",
+      "group": "checks",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "ssd-state",
+      "title": {
+        "fr": "État du SSD",
+        "en": "SSD state"
+      },
+      "desc": {
+        "fr": "Usure et santé",
+        "en": "Wear and health"
+      },
+      "kind": "check",
+      "group": "checks",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "battery-wear",
+      "title": {
+        "fr": "Usure de la batterie",
+        "en": "Battery wear"
+      },
+      "desc": {
+        "fr": "Rapport powercfg",
+        "en": "powercfg report"
+      },
+      "kind": "check",
+      "group": "checks",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "temperatures",
+      "title": {
+        "fr": "Températures et bridage",
+        "en": "Temperatures and throttling"
+      },
+      "desc": {
+        "fr": "Détecte la surchauffe",
+        "en": "Detects overheating"
+      },
+      "kind": "check",
+      "group": "checks",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "devices-error",
+      "title": {
+        "fr": "Périphériques en erreur",
+        "en": "Devices in error"
+      },
+      "desc": {
+        "fr": "Dans le Gestionnaire de périphériques",
+        "en": "In Device Manager"
+      },
+      "kind": "check",
+      "group": "checks",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "hdd-system",
+      "title": {
+        "fr": "Disque dur comme disque système",
+        "en": "HDD as system disk"
+      },
+      "desc": {
+        "fr": "Un SSD serait bien plus rapide",
+        "en": "An SSD would be far faster"
+      },
+      "kind": "check",
+      "group": "checks",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "inactive-devices",
+      "title": {
+        "fr": "Périphériques inactifs",
+        "en": "Inactive devices"
+      },
+      "desc": {
+        "fr": "Anciens périphériques (pnputil /remove-device)",
+        "en": "Old devices (pnputil /remove-device)"
+      },
+      "kind": "clean",
+      "group": "checks",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "boot-time",
+      "title": {
+        "fr": "Temps de démarrage",
+        "en": "Boot time"
+      },
+      "desc": {
+        "fr": "Mesuré avant et après",
+        "en": "Measured before and after"
+      },
+      "kind": "check",
+      "group": "measures",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "timer-latency",
+      "title": {
+        "fr": "Latence du timer",
+        "en": "Timer latency"
+      },
+      "desc": {
+        "fr": "Mesuré avant et après",
+        "en": "Measured before and after"
+      },
+      "kind": "check",
+      "group": "measures",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "ram-in-use",
+      "title": {
+        "fr": "RAM utilisée",
+        "en": "RAM in use"
+      },
+      "desc": {
+        "fr": "Mesuré avant et après",
+        "en": "Measured before and after"
+      },
+      "kind": "check",
+      "group": "measures",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

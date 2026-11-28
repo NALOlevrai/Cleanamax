@@ -1,0 +1,242 @@
+{
+  "id": "privacy",
+  "icon": "<rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"2\"/><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"/>",
+  "order": 6,
+  "title": {
+    "fr": "Vie privée",
+    "en": "Privacy"
+  },
+  "groups": {
+    "telemetry": {
+      "fr": "Télémétrie",
+      "en": "Telemetry"
+    },
+    "ads": {
+      "fr": "Publicités Windows",
+      "en": "Windows ads"
+    }
+  },
+  "items": [
+    {
+      "id": "telemetry-diagnostic",
+      "title": {
+        "fr": "Données de diagnostic réduites",
+        "en": "Diagnostic data minimal"
+      },
+      "desc": {
+        "fr": "Le minimum envoyé à Microsoft",
+        "en": "The least possible sent to Microsoft"
+      },
+      "kind": "toggle",
+      "group": "telemetry",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "diagtrack",
+      "title": {
+        "fr": "Service DiagTrack coupé",
+        "en": "DiagTrack service off"
+      },
+      "desc": {
+        "fr": "Windows Update continue de marcher",
+        "en": "Windows Update keeps working"
+      },
+      "kind": "toggle",
+      "group": "telemetry",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "advertising-id",
+      "title": {
+        "fr": "Identifiant publicitaire coupé",
+        "en": "Advertising ID off"
+      },
+      "desc": {
+        "fr": "Les applis ne te suivent plus par pub",
+        "en": "Apps stop tracking you for ads"
+      },
+      "kind": "toggle",
+      "group": "telemetry",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "tailored-experiences",
+      "title": {
+        "fr": "Expériences personnalisées coupées",
+        "en": "Tailored experiences off"
+      },
+      "desc": {
+        "fr": "Pas de conseils basés sur tes données",
+        "en": "No tips based on your data"
+      },
+      "kind": "toggle",
+      "group": "telemetry",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "activity-history",
+      "title": {
+        "fr": "Historique d'activité coupé",
+        "en": "Activity history off"
+      },
+      "desc": {
+        "fr": "Plus de chronologie Windows",
+        "en": "No more Windows timeline"
+      },
+      "kind": "toggle",
+      "group": "telemetry",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "telemetry-tasks",
+      "title": {
+        "fr": "Tâches planifiées de télémétrie coupées",
+        "en": "Telemetry scheduled tasks off"
+      },
+      "desc": {
+        "fr": "Plus de collecte en tâche de fond",
+        "en": "No more background collection"
+      },
+      "kind": "toggle",
+      "group": "telemetry",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "ads-start",
+      "title": {
+        "fr": "Pubs du menu Démarrer coupées",
+        "en": "Start menu ads off"
+      },
+      "desc": {
+        "fr": "Plus d'applis suggérées",
+        "en": "No more suggested apps"
+      },
+      "kind": "toggle",
+      "group": "ads",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "ads-lockscreen",
+      "title": {
+        "fr": "Pubs de l'écran de verrouillage coupées",
+        "en": "Lock screen ads off"
+      },
+      "desc": {
+        "fr": "Plus de « astuces » sur le fond",
+        "en": "No more \"tips\" on the wallpaper"
+      },
+      "kind": "toggle",
+      "group": "ads",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "ads-notifications",
+      "title": {
+        "fr": "Notifications publicitaires coupées",
+        "en": "Ad notifications off"
+      },
+      "desc": {
+        "fr": "Plus de suggestions Windows",
+        "en": "No more Windows suggestions"
+      },
+      "kind": "toggle",
+      "group": "ads",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "bing-search",
+      "title": {
+        "fr": "Bing dans la recherche coupé",
+        "en": "Bing in search off"
+      },
+      "desc": {
+        "fr": "La recherche reste locale",
+        "en": "Search stays local"
+      },
+      "kind": "toggle",
+      "group": "ads",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "widgets",
+      "title": {
+        "fr": "Widgets coupés",
+        "en": "Widgets off"
+      },
+      "desc": {
+        "fr": "Plus de panneau actualités",
+        "en": "No more news panel"
+      },
+      "kind": "toggle",
+      "group": "ads",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "copilot",
+      "title": {
+        "fr": "Copilot coupé",
+        "en": "Copilot off"
+      },
+      "desc": {
+        "fr": "Retire le bouton et l'assistant",
+        "en": "Removes the button and the assistant"
+      },
+      "kind": "toggle",
+      "group": "ads",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "recall",
+      "title": {
+        "fr": "Recall coupé",
+        "en": "Recall off"
+      },
+      "desc": {
+        "fr": "Plus de captures régulières de l'écran",
+        "en": "No more regular screen snapshots"
+      },
+      "kind": "toggle",
+      "group": "ads",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    }
+  ]
+}

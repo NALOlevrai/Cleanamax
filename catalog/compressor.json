@@ -1,0 +1,123 @@
+{
+  "id": "compressor",
+  "icon": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M10 9l5 3-5 3z\"/>",
+  "order": 3,
+  "title": {
+    "fr": "Compresseur",
+    "en": "Compressor"
+  },
+  "groups": {
+    "tools": {
+      "fr": "Outils",
+      "en": "Tools"
+    },
+    "optional": {
+      "fr": "Optionnel",
+      "en": "Optional"
+    }
+  },
+  "items": [
+    {
+      "id": "ffmpeg-download",
+      "title": {
+        "fr": "Télécharger ffmpeg",
+        "en": "Download ffmpeg"
+      },
+      "desc": {
+        "fr": "Seulement à la première utilisation",
+        "en": "Only the first time you need it"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "video-compress",
+      "title": {
+        "fr": "Compresser les vidéos",
+        "en": "Compress videos"
+      },
+      "desc": {
+        "fr": "AV1 si la carte l'encode, sinon HEVC, même .mp4. Original à la Corbeille après vérification",
+        "en": "AV1 if the GPU encodes it, else HEVC, same .mp4. Original goes to Recycle Bin after a check"
+      },
+      "kind": "clean",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "images-lossless",
+      "title": {
+        "fr": "Images sans perte",
+        "en": "Lossless images"
+      },
+      "desc": {
+        "fr": "Même format, aucune perte de qualité",
+        "en": "Same format, no quality loss"
+      },
+      "kind": "clean",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "hevc-compatible",
+      "title": {
+        "fr": "HEVC « compatible partout »",
+        "en": "HEVC \"plays everywhere\""
+      },
+      "desc": {
+        "fr": "Un peu plus lourd, lisible sur tous les appareils",
+        "en": "Slightly bigger, plays on every device"
+      },
+      "kind": "toggle",
+      "group": "optional",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "audio-flac",
+      "title": {
+        "fr": "WAV vers FLAC",
+        "en": "WAV to FLAC"
+      },
+      "desc": {
+        "fr": "Sans perte, à activer toi-même",
+        "en": "Lossless, opt-in"
+      },
+      "kind": "toggle",
+      "group": "optional",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "shutdown-when-done",
+      "title": {
+        "fr": "Éteindre le PC quand c'est fini",
+        "en": "Shut down when finished"
+      },
+      "desc": {
+        "fr": "Pour les longues compressions de nuit",
+        "en": "For long overnight jobs"
+      },
+      "kind": "toggle",
+      "group": "optional",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

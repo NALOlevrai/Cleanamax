@@ -1,0 +1,106 @@
+{
+  "id": "space",
+  "icon": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M12 4v8h8\"/>",
+  "order": 2,
+  "title": {
+    "fr": "Espace disque",
+    "en": "Disk space"
+  },
+  "groups": {
+    "tools": {
+      "fr": "Outils",
+      "en": "Tools"
+    },
+    "check": {
+      "fr": "À vérifier",
+      "en": "To check"
+    }
+  },
+  "items": [
+    {
+      "id": "big-folders",
+      "title": {
+        "fr": "Plus gros dossiers",
+        "en": "Biggest folders"
+      },
+      "desc": {
+        "fr": "Lecture seule : où part ton espace",
+        "en": "Read-only: where your space goes"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "big-files",
+      "title": {
+        "fr": "Plus gros fichiers",
+        "en": "Biggest files"
+      },
+      "desc": {
+        "fr": "Lecture seule",
+        "en": "Read-only"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "known-dev-caches",
+      "title": {
+        "fr": "Caches de développement connus",
+        "en": "Known developer caches"
+      },
+      "desc": {
+        "fr": "Taille de chaque cache, sans rien supprimer",
+        "en": "Size of each cache, nothing deleted"
+      },
+      "kind": "check",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "duplicates",
+      "title": {
+        "fr": "Doublons",
+        "en": "Duplicates"
+      },
+      "desc": {
+        "fr": "Fichiers identiques : tu choisis lesquels garder",
+        "en": "Identical files: you choose which to keep"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "downloads-sorter",
+      "title": {
+        "fr": "Trieur Téléchargements / Bureau",
+        "en": "Downloads / Desktop sorter"
+      },
+      "desc": {
+        "fr": "Déplace seulement, ne supprime rien",
+        "en": "Only moves files, never deletes"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

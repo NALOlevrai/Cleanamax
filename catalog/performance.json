@@ -1,0 +1,422 @@
+{
+  "id": "performance",
+  "icon": "<path d=\"M4 16a8 8 0 1 1 16 0\"/><path d=\"M12 16l4-5\"/>",
+  "order": 4,
+  "title": {
+    "fr": "Performance",
+    "en": "Performance"
+  },
+  "groups": {
+    "auto": {
+      "fr": "Réglages automatiques",
+      "en": "Automatic settings"
+    },
+    "optional": {
+      "fr": "Optionnel",
+      "en": "Optional"
+    },
+    "manual": {
+      "fr": "À régler toi-même",
+      "en": "Set it yourself"
+    }
+  },
+  "items": [
+    {
+      "id": "game-mode",
+      "title": {
+        "fr": "Mode Jeu de Windows",
+        "en": "Windows Game Mode"
+      },
+      "desc": {
+        "fr": "Priorité aux jeux, moins de tâches de fond",
+        "en": "Priority to games, fewer background tasks"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true,
+      "detect": "$v=(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue).AutoGameModeEnabled; if($null -eq $v){$v=1}; @{state=($v -eq 1)} | ConvertTo-Json -Compress",
+      "apply": "New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Type DWord -Value 1",
+      "undo": "New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Type DWord -Value 0"
+    },
+    {
+      "id": "game-bar",
+      "title": {
+        "fr": "Xbox Game Bar coupée",
+        "en": "Xbox Game Bar off"
+      },
+      "desc": {
+        "fr": "Plus de surcouche qui ralentit",
+        "en": "No more slowing overlay"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true,
+      "detect": "$a=(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name AppCaptureEnabled -ErrorAction SilentlyContinue).AppCaptureEnabled; $n=(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name UseNexusForGameBarEnabled -ErrorAction SilentlyContinue).UseNexusForGameBarEnabled; @{state=(($a -eq 0) -and ($n -eq 0))} | ConvertTo-Json -Compress",
+      "apply": "New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name 'AppCaptureEnabled' -Type DWord -Value 0; New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'UseNexusForGameBarEnabled' -Type DWord -Value 0",
+      "undo": "New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name 'AppCaptureEnabled' -Type DWord -Value 1; New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'UseNexusForGameBarEnabled' -Type DWord -Value 1"
+    },
+    {
+      "id": "windowed-opt",
+      "title": {
+        "fr": "Optimisation des jeux en fenêtre",
+        "en": "Windowed game optimizations"
+      },
+      "desc": {
+        "fr": "Meilleure fluidité hors plein écran",
+        "en": "Smoother outside exclusive fullscreen"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "power-plan-high",
+      "title": {
+        "fr": "Plan d'alimentation performance",
+        "en": "High performance power plan"
+      },
+      "desc": {
+        "fr": "Le PC ne bride plus le processeur",
+        "en": "The PC stops throttling the CPU"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "usb-suspend",
+      "title": {
+        "fr": "Veille USB coupée",
+        "en": "USB selective suspend off"
+      },
+      "desc": {
+        "fr": "Souris et manette ne se coupent plus",
+        "en": "Mouse and controller never power down"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "hags",
+      "title": {
+        "fr": "Planification GPU matérielle (HAGS)",
+        "en": "Hardware GPU scheduling (HAGS)"
+      },
+      "desc": {
+        "fr": "À tester : dépend de la carte et des jeux",
+        "en": "Test it: depends on the GPU and the games"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "check",
+      "recommended": false,
+      "reboot": true,
+      "default": false
+    },
+    {
+      "id": "per-app-gpu",
+      "title": {
+        "fr": "Jeux sur la carte graphique puissante",
+        "en": "Games on the fast GPU"
+      },
+      "desc": {
+        "fr": "PC portables à double carte : préférence « Haute performance »",
+        "en": "Dual-GPU laptops: \"High performance\" preference"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "a11y-shortcuts",
+      "title": {
+        "fr": "Popups d'accessibilité coupés",
+        "en": "Accessibility popups off"
+      },
+      "desc": {
+        "fr": "Plus de fenêtre après 5 appuis sur Maj",
+        "en": "No window after pressing Shift 5 times"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "browser-updaters",
+      "title": {
+        "fr": "Mises à jour des navigateurs en manuel",
+        "en": "Browser updaters manual"
+      },
+      "desc": {
+        "fr": "Moins de tâches en fond, tu mets à jour toi-même",
+        "en": "Fewer background tasks, you update yourself"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "unused-audio-outputs",
+      "title": {
+        "fr": "Sorties audio inutilisées coupées",
+        "en": "Unused audio outputs off"
+      },
+      "desc": {
+        "fr": "Moins de pilotes actifs",
+        "en": "Fewer active drivers"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "nvidia-max-perf",
+      "title": {
+        "fr": "NVIDIA : performances maximales",
+        "en": "NVIDIA: max performance"
+      },
+      "desc": {
+        "fr": "La carte graphique reste à fond (chauffe plus)",
+        "en": "The GPU stays at full speed (runs hotter)"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "nvidia-texture-filtering",
+      "title": {
+        "fr": "NVIDIA : filtrage des textures rapide",
+        "en": "NVIDIA: texture filtering"
+      },
+      "desc": {
+        "fr": "Qualité « haute performance »",
+        "en": "\"High performance\" quality"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "nvidia-dwm-overrides",
+      "title": {
+        "fr": "NVIDIA : réglages explorer.exe / dwm.exe",
+        "en": "NVIDIA: explorer.exe / dwm.exe overrides"
+      },
+      "desc": {
+        "fr": "Réappliqués après chaque mise à jour du pilote",
+        "en": "Re-applied after every driver update"
+      },
+      "kind": "toggle",
+      "group": "auto",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "timer-resolution",
+      "title": {
+        "fr": "Timer resolution 0,52 ms",
+        "en": "Timer resolution 0.52 ms"
+      },
+      "desc": {
+        "fr": "Option : mesure avant et après. Consomme plus de batterie, chauffe plus",
+        "en": "Optional: measured before and after. Costs battery and heat"
+      },
+      "kind": "toggle",
+      "group": "optional",
+      "risk": "check",
+      "recommended": false,
+      "reboot": true,
+      "default": false
+    },
+    {
+      "id": "check-reflex",
+      "title": {
+        "fr": "NVIDIA Reflex sur On",
+        "en": "NVIDIA Reflex On"
+      },
+      "desc": {
+        "fr": "Dans les options de chaque jeu",
+        "en": "In each game's options"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "check-low-latency",
+      "title": {
+        "fr": "Low Latency Ultra seulement sans Reflex",
+        "en": "Low Latency Ultra only without Reflex"
+      },
+      "desc": {
+        "fr": "Les deux ensemble ne servent à rien",
+        "en": "Using both brings nothing"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "check-vsync",
+      "title": {
+        "fr": "V-Sync coupé sans G-Sync",
+        "en": "V-Sync off without G-Sync"
+      },
+      "desc": {
+        "fr": "Moins de latence, quelques déchirures",
+        "en": "Less lag, some tearing"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "check-refresh",
+      "title": {
+        "fr": "Écran à sa fréquence maximale",
+        "en": "Monitor at max refresh rate"
+      },
+      "desc": {
+        "fr": "Réglages d'affichage de Windows",
+        "en": "Windows display settings"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "check-mouse-1000",
+      "title": {
+        "fr": "Souris à 1000 Hz",
+        "en": "Mouse at 1000 Hz"
+      },
+      "desc": {
+        "fr": "Dans le logiciel de la souris",
+        "en": "In the mouse software"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "check-exclusive-fullscreen",
+      "title": {
+        "fr": "Plein écran exclusif",
+        "en": "Exclusive fullscreen"
+      },
+      "desc": {
+        "fr": "Quand le jeu le propose",
+        "en": "When the game offers it"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "check-overlays",
+      "title": {
+        "fr": "Surcouches coupées (Steam, Discord)",
+        "en": "Overlays off (Steam, Discord)"
+      },
+      "desc": {
+        "fr": "Dans les réglages de chaque appli",
+        "en": "In each app's settings"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "check-steam-webviews",
+      "title": {
+        "fr": "Steam : vues web GPU coupées",
+        "en": "Steam: GPU web views off"
+      },
+      "desc": {
+        "fr": "Réglage « accélération GPU des vues web »",
+        "en": "\"GPU accelerated web views\" setting"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "check-mux",
+      "title": {
+        "fr": "MUX / dGPU direct",
+        "en": "MUX / direct dGPU"
+      },
+      "desc": {
+        "fr": "PC portables : mode GPU dans le BIOS ou le logiciel du constructeur",
+        "en": "Laptops: GPU mode in BIOS or vendor software"
+      },
+      "kind": "info",
+      "group": "manual",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

@@ -1,0 +1,503 @@
+{
+  "id": "cleaning",
+  "icon": "<path d=\"M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2\"/>",
+  "order": 1,
+  "title": {
+    "fr": "Nettoyage",
+    "en": "Cleaning"
+  },
+  "groups": {
+    "safe": {
+      "fr": "Sans risque",
+      "en": "Safe"
+    },
+    "check": {
+      "fr": "À vérifier",
+      "en": "To check"
+    },
+    "projects": {
+      "fr": "Tes projets",
+      "en": "Your projects"
+    }
+  },
+  "items": [
+    {
+      "id": "temp-user",
+      "title": {
+        "fr": "Fichiers temporaires utilisateur",
+        "en": "User temporary files"
+      },
+      "desc": {
+        "fr": "Dossier %TEMP% : supprimés pour de bon, fichiers verrouillés ignorés",
+        "en": "%TEMP% folder: permanently deleted, locked files skipped"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true,
+      "detect": "$f=Get-ChildItem -LiteralPath $env:TEMP -Recurse -Force -File -ErrorAction SilentlyContinue; $b=($f | Measure-Object Length -Sum).Sum; @{bytes=[int64]$b; count=@($f).Count} | ConvertTo-Json -Compress",
+      "apply": "Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
+    },
+    {
+      "id": "temp-windows",
+      "title": {
+        "fr": "Fichiers temporaires Windows",
+        "en": "Windows temporary files"
+      },
+      "desc": {
+        "fr": "Dossier Windows\\Temp (droits administrateur)",
+        "en": "Windows\\Temp folder (needs administrator rights)"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "wu-cache",
+      "title": {
+        "fr": "Cache de Windows Update",
+        "en": "Windows Update cache"
+      },
+      "desc": {
+        "fr": "Anciens téléchargements de mises à jour",
+        "en": "Old update downloads"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "thumbnails",
+      "title": {
+        "fr": "Miniatures",
+        "en": "Thumbnails"
+      },
+      "desc": {
+        "fr": "Windows les recrée toutes seules",
+        "en": "Windows rebuilds them by itself"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "browser-caches",
+      "title": {
+        "fr": "Caches des navigateurs",
+        "en": "Browser caches"
+      },
+      "desc": {
+        "fr": "Sans toucher aux mots de passe ni aux sessions",
+        "en": "Passwords and sessions are not touched"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "gpu-shader-caches",
+      "title": {
+        "fr": "Caches de shaders GPU",
+        "en": "GPU shader caches"
+      },
+      "desc": {
+        "fr": "Recréés au prochain lancement des jeux",
+        "en": "Rebuilt next time games start"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "crash-dumps",
+      "title": {
+        "fr": "Rapports de plantage",
+        "en": "Crash dumps"
+      },
+      "desc": {
+        "fr": "Fichiers d'erreurs et vidages mémoire",
+        "en": "Error reports and memory dumps"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "recycle-bin",
+      "title": {
+        "fr": "Corbeille",
+        "en": "Recycle Bin"
+      },
+      "desc": {
+        "fr": "Vide la Corbeille de tous les disques",
+        "en": "Empties the Recycle Bin on every drive"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "dns-flush",
+      "title": {
+        "fr": "Vider le cache DNS",
+        "en": "Flush DNS cache"
+      },
+      "desc": {
+        "fr": "Sans effet visible, règle certains problèmes de sites",
+        "en": "No visible effect, fixes some site problems"
+      },
+      "kind": "action",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "dism-cleanup",
+      "title": {
+        "fr": "Nettoyage des composants Windows",
+        "en": "Windows component cleanup"
+      },
+      "desc": {
+        "fr": "DISM : anciennes versions de composants (long)",
+        "en": "DISM: old component versions (slow)"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true
+    },
+    {
+      "id": "restore-point-cap",
+      "title": {
+        "fr": "Limiter les points de restauration",
+        "en": "Cap restore point size"
+      },
+      "desc": {
+        "fr": "Plafonne l'espace pris par les points de restauration",
+        "en": "Limits the space restore points can take"
+      },
+      "kind": "toggle",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "storage-sense",
+      "title": {
+        "fr": "Assistant de stockage activé",
+        "en": "Storage Sense on"
+      },
+      "desc": {
+        "fr": "Windows nettoie lui-même ses fichiers inutiles",
+        "en": "Windows cleans its own junk files"
+      },
+      "kind": "toggle",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "cleanmgr",
+      "title": {
+        "fr": "Nettoyage de disque Windows",
+        "en": "Windows Disk Cleanup"
+      },
+      "desc": {
+        "fr": "Ouvre l'outil classique avec « fichiers système »",
+        "en": "Opens the classic tool with \"system files\""
+      },
+      "kind": "action",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "old-app-versions",
+      "title": {
+        "fr": "Anciennes versions d'applis",
+        "en": "Old app versions"
+      },
+      "desc": {
+        "fr": "Claude et autres : garde seulement la dernière",
+        "en": "Claude and others: keeps only the latest"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "updater-folders",
+      "title": {
+        "fr": "Dossiers « -updater »",
+        "en": "\"-updater\" folders"
+      },
+      "desc": {
+        "fr": "Restes de mises à jour automatiques",
+        "en": "Leftovers of auto-updates"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "electron-caches",
+      "title": {
+        "fr": "Caches des applis Electron",
+        "en": "Electron app caches"
+      },
+      "desc": {
+        "fr": "Discord, Slack, VS Code… se reconstruisent",
+        "en": "Discord, Slack, VS Code… rebuild themselves"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "dev-package-caches",
+      "title": {
+        "fr": "Caches de développement",
+        "en": "Developer caches"
+      },
+      "desc": {
+        "fr": "Gradle, npm, pip, cargo, NuGet, pnpm : retéléchargés au besoin",
+        "en": "Gradle, npm, pip, cargo, NuGet, pnpm: re-downloaded when needed"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "game-shader-caches",
+      "title": {
+        "fr": "Caches de shaders des jeux",
+        "en": "Game shader caches"
+      },
+      "desc": {
+        "fr": "Les jeux seront plus lents au premier lancement",
+        "en": "Games load slower the first time"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "nvidia-updateframework",
+      "title": {
+        "fr": "NVIDIA UpdateFramework",
+        "en": "NVIDIA UpdateFramework"
+      },
+      "desc": {
+        "fr": "Anciens installateurs de pilotes",
+        "en": "Old driver installers"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "vscode-orphan-extensions",
+      "title": {
+        "fr": "Extensions VS Code orphelines",
+        "en": "Orphan VS Code extensions"
+      },
+      "desc": {
+        "fr": "Anciennes versions restées sur le disque",
+        "en": "Old versions left on disk"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "used-installers",
+      "title": {
+        "fr": "Installateurs déjà utilisés",
+        "en": "Installers already used"
+      },
+      "desc": {
+        "fr": ".exe et .msi dans Téléchargements : vérifie la liste",
+        "en": ".exe and .msi in Downloads: review the list"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "empty-folders",
+      "title": {
+        "fr": "Dossiers vides",
+        "en": "Empty folders"
+      },
+      "desc": {
+        "fr": "Dans tes dossiers utilisateur seulement",
+        "en": "In your user folders only"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "browser-cookies",
+      "title": {
+        "fr": "Cookies des navigateurs",
+        "en": "Browser cookies"
+      },
+      "desc": {
+        "fr": "Te déconnecte de tes sites",
+        "en": "Signs you out of your sites"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "browser-history",
+      "title": {
+        "fr": "Historique des navigateurs",
+        "en": "Browser history"
+      },
+      "desc": {
+        "fr": "Te déconnecte de tes sites, efface l'historique",
+        "en": "Erases your browsing history"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "godot-cache",
+      "title": {
+        "fr": "Cache Godot (.godot)",
+        "en": "Godot cache (.godot)"
+      },
+      "desc": {
+        "fr": "Régénéré à la prochaine ouverture du projet",
+        "en": "Rebuilt next time you open the project"
+      },
+      "kind": "clean",
+      "group": "projects",
+      "risk": "project",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "unreal-cache",
+      "title": {
+        "fr": "Cache Unreal",
+        "en": "Unreal cache"
+      },
+      "desc": {
+        "fr": "Intermediate, Saved, DerivedDataCache : plusieurs Go",
+        "en": "Intermediate, Saved, DerivedDataCache: several GB"
+      },
+      "kind": "clean",
+      "group": "projects",
+      "risk": "project",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "gradle-build",
+      "title": {
+        "fr": "Dossiers build Gradle / Android",
+        "en": "Gradle / Android build folders"
+      },
+      "desc": {
+        "fr": "Recompilés au prochain build",
+        "en": "Rebuilt on next build"
+      },
+      "kind": "clean",
+      "group": "projects",
+      "risk": "project",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "big-videos",
+      "title": {
+        "fr": "Grosses vidéos",
+        "en": "Big videos"
+      },
+      "desc": {
+        "fr": "Liste à cocher, rien n'est choisi pour toi",
+        "en": "Pick from a list, nothing is chosen for you"
+      },
+      "kind": "clean",
+      "group": "projects",
+      "risk": "project",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}

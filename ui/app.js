@@ -1,0 +1,212 @@
+// UI generated from catalog/*.json. To add or change a feature, edit the catalog, not this file.
+import { backend } from './backend.js';
+
+const lang = navigator.language.toLowerCase().startsWith('fr') ? 'fr' : 'en';
+document.documentElement.lang = lang;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const L = (o) => o?.[lang] ?? o?.en ?? '';
+let S = {};
+const t = (k, v = {}) => (S[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n]);
+const UNITS = lang === 'fr' ? ['o', 'Ko', 'Mo', 'Go', 'To'] : ['B', 'KB', 'MB', 'GB', 'TB'];
+const fmt = (b) => {
+  let i = 0;
+  while (b >= 1000 && i < 4) { b /= 1000; i++; }
+  return `${i > 1 ? b.toFixed(1) : Math.round(b)} ${UNITS[i]}`;
+};
+
+const st = {
+  mods: [], byId: {}, items: {}, cur: 'home',
+  res: {},      // item id -> last detect result
+  sel: {},      // item id -> checked / switched on
+  scanned: {},  // module id -> true after "Analyser"
+  busy: false, reboot: false,
+};
+
+// An item is "soon" (disabled) until it has the scripts its kind needs.
+const soon = (i) => ({
+  info: false,
+  check: !i.detect,
+  toggle: !(i.apply && i.undo),
+  action: !(i.apply || i.url),
+  clean: !i.apply,
+})[i.kind];
+
+const opposite = (f) => (f === 'apply' ? 'undo' : 'apply');
+
+async function detect(i) {
+  try {
+    const r = await backend.run(i, 'detect');
+    st.res[i.id] = r.code === 0 && r.stdout ? JSON.parse(r.stdout) : {};
+  } catch { st.res[i.id] = {}; }
+  if (i.kind === 'toggle' && st.res[i.id].state !== undefined) st.sel[i.id] = st.res[i.id].state;
+}
+
+async function scan() {
+  const mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]];
+  st.busy = true; render();
+  for (const m of mods) {
+    for (const i of m.items) if (i.detect && !soon(i)) await detect(i);
+    st.scanned[m.id] = true;
+  }
+  st.busy = false; render();
+}
+
+// What "Appliquer" would do: only analysed modules, only what differs from the detected state.
+function pending() {
+  const out = [];
+  for (const m of st.mods) {
+    if (!st.scanned[m.id]) continue;
+    for (const i of m.items) {
+      if (soon(i)) continue;
+      const on = !!st.sel[i.id];
+      if (i.kind === 'clean' && on && st.res[i.id]?.bytes !== 0) out.push({ i, field: 'apply' });
+      if (i.kind === 'toggle') {
+        const cur = st.res[i.id]?.state;
+        if (cur === undefined ? on : on !== cur) out.push({ i, field: on ? 'apply' : 'undo' });
+      }
+    }
+  }
+  return out;
+}
+
+async function execute(list) {
+  st.busy = true; render();
+  const done = [];
+  for (const { i, field } of list) {
+    const r = await backend.run(i, field).catch((e) => ({ code: -1, stderr: String(e) }));
+    if (r.code !== 0) { toast(t('failed', { name: L(i.title) })); break; }
+    // Journal entry: how to revert this change later.
+    await backend.journal([{ time: new Date().toISOString(), itemId: i.id, undo: i[opposite(field)] ?? null }]);
+    done.push({ i, field });
+    if (i.reboot) st.reboot = true;
+  }
+  for (const { i } of done) if (i.detect) await detect(i);
+  st.busy = false; render();
+  if (done.length) {
+    const undoable = done.filter(({ i, field }) => i[opposite(field)]);
+    toast(t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null);
+  }
+}
+
+async function undo(done) {
+  st.busy = true; render();
+  for (const { i, field } of [...done].reverse()) {
+    await backend.run(i, opposite(field)).catch(() => {});
+    if (i.detect) await detect(i);
+  }
+  st.busy = false; render(); toast(t('undone'));
+}
+
+function confirmDialog(list) {
+  const d = $('confirm');
+  const lost = list.filter(({ i, field }) => !i[opposite(field)]).map(({ i }) => L(i.title));
+  d.innerHTML = `<form method="dialog"><h2>${t('confirmTitle')}</h2>
+    <ul>${list.map(({ i }) => `<li>${esc(L(i.title))}</li>`).join('')}</ul>
+    ${list.some(({ i }) => i.reboot) ? `<p class="note">${t('confirmRebootNote')}</p>` : ''}
+    ${lost.length ? `<p class="note">${esc(t('confirmIrreversible', { names: lost.join(', ') }))}</p>` : ''}
+    <div class="btns"><button class="btn" value="cancel">${t('cancel')}</button><button class="btn primary" value="ok" autofocus>${t('confirmOk')}</button></div></form>`;
+  d.returnValue = ''; // Esc keeps the previous value, which would read as "ok"
+  return new Promise((res) => { d.onclose = () => res(d.returnValue === 'ok'); d.showModal(); });
+}
+
+let toastTimer;
+function toast(msg, undoFn) {
+  const el = $('toast');
+  el.innerHTML = `<span>${esc(msg)}</span>${undoFn ? `<button data-act="undo">${t('undo')}</button>` : ''}`;
+  el.hidden = false;
+  el.querySelector('button')?.addEventListener('click', () => { el.hidden = true; undoFn(); });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 8000);
+}
+
+// ---------- rendering ----------
+const svg = (inner) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+
+function value(i) {
+  const r = st.res[i.id];
+  if (!r) return '';
+  const txt = r.text ?? (r.bytes != null ? fmt(r.bytes) : '');
+  const cls = r.ok === true ? ' ok' : r.ok === false ? ' warn' : '';
+  return txt ? `<span class="val${cls}">${esc(txt)}</span>` : '';
+}
+
+function row(i) {
+  const off = soon(i) ? ' disabled' : '';
+  const name = esc(L(i.title));
+  const lead = i.kind === 'clean' ? `<input type="checkbox" data-toggle="${i.id}" aria-label="${name}"${st.sel[i.id] ? ' checked' : ''}${off}>` : '';
+  const end = {
+    toggle: `<button class="switch" role="switch" aria-checked="${!!st.sel[i.id]}" aria-label="${name}" data-toggle="${i.id}"${off}></button>`,
+    action: `<button class="btn" data-run="${i.id}"${off}>${t('run')}</button>`,
+  }[i.kind] ?? value(i);
+  const badges = (i.recommended ? `<span class="badge">${t('recommended')}</span>` : '')
+    + (i.reboot ? `<span class="badge reboot">${t('reboot')}</span>` : '')
+    + (soon(i) ? `<span class="badge soon">${t('soon')}</span>` : '');
+  return `<div class="row${soon(i) ? ' soon' : ''}">${lead}<div class="txt"><div class="title">${name}${badges}</div><div class="desc">${esc(L(i.desc))}</div></div>${i.kind === 'clean' ? value(i) : end}</div>`;
+}
+
+function groups(m) {
+  const order = Object.keys(m.groups ?? {});
+  for (const i of m.items) if (!order.includes(i.group)) order.push(i.group);
+  return order.map((g) => {
+    const items = m.items.filter((i) => i.group === g);
+    return items.length ? `<section><div class="group-head">${esc(L(m.groups?.[g]) || g)}</div><div class="panel">${items.map(row).join('')}</div></section>` : '';
+  }).join('');
+}
+
+function homeModules() {
+  const rows = st.mods.filter((m) => m.id !== 'home').map((m) => {
+    const items = m.items.filter((i) => st.res[i.id]);
+    const free = items.filter((i) => i.kind === 'clean').reduce((s, i) => s + (st.res[i.id].bytes || 0), 0);
+    const status = st.scanned[m.id] ? [t('moduleStatus', { n: items.length }), free ? t('toFree', { size: fmt(free) }) : ''].filter(Boolean).join(' · ') : t('notScanned');
+    return `<button class="row nav" style="width:100%;height:auto;min-height:46px;padding:6px 14px;border-radius:0" data-nav="${m.id}">${svg(m.icon)}<span class="txt"><span>${esc(L(m.title))}</span></span><span class="val">${esc(status)}</span></button>`;
+  });
+  return `<section><div class="panel">${rows.join('')}</div></section>`;
+}
+
+function render() {
+  const m = st.byId[st.cur];
+  const list = $('list').scrollTop;
+  $('side').innerHTML = st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('');
+  $('head').innerHTML = `<h1>${esc(L(m.title))}</h1>${st.cur === 'home' ? `<p>${t('homeSub')}</p>` : ''}${backend.preview ? `<p>${t('preview')}</p>` : ''}`;
+  $('list').innerHTML = groups(m) + (st.cur === 'home' ? homeModules() : '');
+  $('list').scrollTop = list;
+  $('banner').hidden = !st.reboot;
+  $('banner').innerHTML = `<span>${t('rebootBanner')}</span><div class="btns"><button class="btn" data-act="later">${t('rebootLater')}</button><button class="btn primary" data-act="reboot">${t('rebootNow')}</button></div>`;
+  const n = pending().length;
+  const scanned = st.cur === 'home' ? st.mods.some((x) => st.scanned[x.id]) : st.scanned[st.cur];
+  $('bar').innerHTML = `<span class="info">${scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst')}</span>
+    <div class="btns"><button class="btn" data-act="scan"${st.busy ? ' disabled' : ''}>${st.busy ? t('analyzing') : t('analyze')}</button>
+    <button class="btn primary" data-act="apply"${st.busy || !n ? ' disabled' : ''}>${t('apply')}</button></div>`;
+}
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act]');
+  if (!el || el.disabled) return;
+  const { nav, toggle, run, act } = el.dataset;
+  if (nav) { st.cur = nav; render(); }
+  else if (toggle) { st.sel[toggle] = !st.sel[toggle]; render(); }
+  else if (run) {
+    const i = st.items[run];
+    if (i) i.url ? backend.openUrl(i.url) : execute([{ i, field: 'apply' }]);
+  } else if (act === 'scan') scan();
+  else if (act === 'apply') { const list = pending(); if (list.length && await confirmDialog(list)) execute(list); }
+  else if (act === 'later') { st.reboot = false; render(); }
+  else if (act === 'reboot') { st.reboot = false; render(); backend.run({ apply: 'shutdown /r /t 10' }, 'apply'); }
+});
+
+(async () => {
+  try {
+    S = await (await fetch(`i18n/${lang}.json`)).json();
+    st.mods = (await backend.catalog()).sort((a, b) => a.order - b.order);
+  } catch (e) {
+    $('list').textContent = t('loadError', { msg: e.message ?? e });
+    return;
+  }
+  st.mods.forEach((m) => { st.byId[m.id] = m; });
+  for (const m of st.mods) for (const i of m.items) {
+    st.items[i.id] = i;
+    if (!soon(i) && (i.kind === 'toggle' || i.kind === 'clean')) st.sel[i.id] = !!i.default;
+  }
+  render();
+})();

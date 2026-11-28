@@ -1,0 +1,106 @@
+{
+  "id": "registry",
+  "icon": "<ellipse cx=\"12\" cy=\"6\" rx=\"7\" ry=\"3\"/><path d=\"M5 6v6c0 1.7 3 3 7 3s7-1.3 7-3V6\"/><path d=\"M5 12v6c0 1.7 3 3 7 3s7-1.3 7-3v-6\"/>",
+  "order": 8,
+  "title": {
+    "fr": "Registre",
+    "en": "Registry"
+  },
+  "groups": {
+    "check": {
+      "fr": "À vérifier",
+      "en": "To check"
+    },
+    "tools": {
+      "fr": "Outils",
+      "en": "Tools"
+    }
+  },
+  "items": [
+    {
+      "id": "reg-uninstalled",
+      "title": {
+        "fr": "Programmes désinstallés encore listés",
+        "en": "Uninstalled programs still listed"
+      },
+      "desc": {
+        "fr": "Aucun gain de vitesse, juste du rangement",
+        "en": "No speed gain, just tidiness"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "reg-run-paths",
+      "title": {
+        "fr": "Entrées Run / App Paths cassées",
+        "en": "Broken Run / App Paths entries"
+      },
+      "desc": {
+        "fr": "Pointent vers des fichiers absents",
+        "en": "Point to missing files"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "reg-dead-shortcuts",
+      "title": {
+        "fr": "Raccourcis morts",
+        "en": "Dead shortcuts"
+      },
+      "desc": {
+        "fr": "Pointent vers des fichiers absents",
+        "en": "Point to missing files"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "reg-backup",
+      "title": {
+        "fr": "Sauvegarde .reg",
+        "en": ".reg backup"
+      },
+      "desc": {
+        "fr": "Faite automatiquement avant chaque nettoyage",
+        "en": "Made automatically before each cleanup"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    },
+    {
+      "id": "reg-restore",
+      "title": {
+        "fr": "Restaurer une sauvegarde",
+        "en": "Restore a backup"
+      },
+      "desc": {
+        "fr": "Revient en arrière",
+        "en": "Rolls back"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false
+    }
+  ]
+}
