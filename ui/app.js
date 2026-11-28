@@ -456,7 +456,7 @@ function importProfile() {
 function render() {
   const m = st.byId[st.cur];
   const list = $('list').scrollTop;
-  $('side').innerHTML = st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('') + diskWidget() + footer();
+  $('side').innerHTML = '<h2 class="brand"><img src="logo.svg" alt="" width="24" height="24">Cleanamax</h2>' + st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('') + diskWidget() + footer();
   $('head').innerHTML = `<h1>${esc(m ? L(m.title) : t('journal'))}</h1>${st.cur === 'home' ? `<p>${t('homeSub')}</p>` : ''}${backend.preview ? `<p>${t('preview')}</p>` : ''}`;
   $('list').innerHTML = m ? groups(m) + (st.cur === 'home' ? homeModules() : '') : journalRows();
   $('list').scrollTop = list;
