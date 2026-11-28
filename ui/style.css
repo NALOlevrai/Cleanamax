@@ -63,6 +63,10 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .switch[aria-checked=true] { background: var(--accent); }
 .switch[aria-checked=true]::after { left: 16px; }
 .switch:disabled, .btn:disabled { cursor: default; }
+.switch:disabled { opacity: .45; }
+.adv { justify-content: space-between; }
+.txt > .btn { margin-top: 6px; }
+#error span { white-space: pre-line; max-height: 30vh; overflow-y: auto; }
 .btn { height: 32px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 13px; font-weight: 500; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.big { height: 40px; min-width: 180px; padding: 0 28px; font-size: 14px; font-weight: 600; }

@@ -1,5 +1,6 @@
 // UI generated from catalog/*.json. To add or change a feature, edit the catalog, not this file.
 import { backend } from './backend.js';
+import { pending as queue, shown as isShown } from './queue.js';
 
 const lang = navigator.language.toLowerCase().startsWith('fr') ? 'fr' : 'en';
 document.documentElement.lang = lang;
@@ -11,8 +12,9 @@ const t = (k, v = {}) => (S[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n]);
 const UNITS = lang === 'fr' ? ['o', 'Ko', 'Mo', 'Go', 'To'] : ['B', 'KB', 'MB', 'GB', 'TB'];
 const fmt = (b) => {
   let i = 0;
-  while (b >= 1000 && i < 4) { b /= 1000; i++; }
-  return `${i > 1 ? b.toFixed(1) : Math.round(b)} ${UNITS[i]}`;
+  while (b >= 1024 && i < 4) { b /= 1024; i++; } // 1024 like Windows and the scripts' own texts
+  const d = i > 1 ? 1 : 0;
+  return `${b.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false })} ${UNITS[i]}`;
 };
 
 const st = {
@@ -26,6 +28,8 @@ const st = {
   error: null,  // the last failure, shown until closed (the Journal keeps them all)
   slow: new Set(), // ids of "slow" items still being analysed (their row says "analyse…")
   journal: [],  // entries of the Journal screen
+  adv: (() => { try { return localStorage.getItem('cm-advanced') === '1'; } catch { return false; } })(), // "advanced mode" switch
+  shutdownAt: null, // end of the 60 s countdown after a compression
   map: {},      // "drill" item id -> {hist: [drives, map of a drive, map of a folder...], busy, target}
 };
 
@@ -40,6 +44,18 @@ const soon = (i) => ({
 })[i.kind];
 
 const opposite = (f) => (f === 'apply' ? 'undo' : 'apply');
+const shown = (i) => isShown(i, st.adv);
+const shownMods = () => st.mods.filter((m) => m.id === 'home' || m.items.some(shown));
+const toBin = (i) => !!(i.bin || i.toBin); // goes to the Recycle Bin: nothing is freed until it is emptied
+
+function setAdvanced(on) {
+  if (busyNow()) return; // a run keeps the items it was confirmed with in view
+  st.adv = on;
+  try { localStorage.setItem('cm-advanced', on ? '1' : '0'); } catch { /* not remembered */ }
+  $('toast').hidden = true; // its "Annuler" may be about an item that is hidden now
+  if (st.byId[st.cur] && !shownMods().includes(st.byId[st.cur])) st.cur = 'home';
+  render();
+}
 
 async function detect(i) {
   try {
@@ -66,13 +82,13 @@ const WHY = [
   [/already running/, 'errBusy'], [/temp file in use/, 'errTmpBusy'], [/^timeout/, 'errTimeout'], [/scan first/, 'errScanFirst'],
   [/needs administrator/, 'errAdmin'], [/ffmpeg is missing/, 'errNoFfmpeg'], [/no usable encoder/, 'errNoEncoder'],
   [/not smaller/, 'errSmall'], [/does not last|no stream to play/, 'errCheck'], [/ffmpeg failed|cannot read the duration/, 'errFfmpeg'],
-  [/Recycle Bin/i, 'errBin'], [/being used|used by another|in use|utilisé par un autre/i, 'errInUse'], [/denied|refusé/i, 'errDenied'], [/already exists/, 'errExists'],
+  [/Recycle Bin|corbeille/i, 'errBin'], [/being used|used by another|in use|utilisé par un autre/i, 'errInUse'], [/denied|refusé/i, 'errDenied'], [/already exists/, 'errExists'],
 ];
 const why = (raw) => t(WHY.find(([re]) => re.test(raw))?.[1] ?? 'errOther');
 
 // A failure stays on screen until closed, and goes to the Journal when it is about an item.
 async function fail(i, raw, field, plain = why(raw)) {
-  st.error = i ? `${t('failed', { name: L(i.title) })}. ${plain}` : plain;
+  st.error = [st.error, i ? `${t('failed', { name: L(i.title) })}. ${plain}` : plain].filter(Boolean).join('\n');
   if (i) {
     await backend.journal(i.id, null, null, null, field === 'undo' ? 'undo' : 'apply', raw || '?').catch(() => {});
     if (st.cur === 'journal') st.journal = await backend.journalRead().catch(() => st.journal);
@@ -99,7 +115,7 @@ async function scan(mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]]) {
   st.busy = true; render();
   const tick = setInterval(tickBar, 1000);
   try {
-    const todo = mods.flatMap((m) => m.items.filter((i) => i.detect && !soon(i))).sort((a, b) => !!a.slow - !!b.slow); // stable: fast first
+    const todo = mods.flatMap((m) => m.items.filter((i) => i.detect && !soon(i) && (!i.advanced || st.adv))).sort((a, b) => !!a.slow - !!b.slow); // stable: fast first
     todo.forEach((i) => { if (i.slow) st.slow.add(i.id); });
     st.progress = { title: '', start: Date.now(), done: 0, total: todo.length, key: 'scanning', ids: new Set() };
     let next = 0;
@@ -118,88 +134,106 @@ async function scan(mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]]) {
   finally { clearInterval(tick); st.progress = null; st.slow.clear(); st.busy = false; render(); }
 }
 
-// What "Appliquer" would do: this page (home: every page), only analysed modules, only what differs from the detected state.
-function pending() {
-  const out = [];
-  for (const m of st.mods.filter((x) => st.cur === 'home' || x.id === st.cur)) {
-    if (!st.scanned[m.id]) continue;
-    for (const i of m.items) {
-      if (soon(i) || st.res[i.id]?.hidden) continue;
-      const on = !!st.sel[i.id];
-      if (i.kind === 'clean' && on && st.res[i.id]?.bytes !== 0) out.push({ i, field: 'apply' });
-      if (i.kind === 'toggle') {
-        const cur = st.res[i.id]?.state;
-        if (cur === undefined ? on : on !== cur) out.push({ i, field: on ? 'apply' : 'undo' });
-      }
-      if (i.pick) { // rows that differ from the detected state; "undo" first so that the "apply" entry is the newest in the journal
-        const sel = st.rows[i.id] ?? [], off = [], onn = [];
-        (st.res[i.id]?.rows ?? []).forEach((r, n) => { if (!!sel[n] !== (i.pick === 'switch' && !!r.state)) (sel[n] ? onn : off).push(n); });
-        if (i.pick === 'switch' && onn.length) out.push({ i, field: 'undo', rows: onn });
-        if (i.pick === 'switch' ? off.length : onn.length) out.push({ i, field: 'apply', rows: i.pick === 'switch' ? off : onn });
-      }
-    }
-  }
-  return out;
-}
+const pending = () => queue(st, soon);
 
 async function execute(list, restorePoint = false) {
   if (busyNow()) return;
   st.busy = true; st.error = null; render();
-  const done = [], notes = {}, sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
+  // ran: to read back. done: what changed. sums: {moved, failed:[{path,reason}]} reported by clean scripts.
+  const ran = [], done = [], notes = {}, sums = [];
   const tick = setInterval(tickBar, 1000);
-  let rpNote = '', crash = null, stopped = false, now = null;
+  let rpNote = '', crash = null, stopped = false, now = null, aborted = false, shutdown = false;
   try { // whatever happens, the bar resets and the user gets a message
   if (restorePoint) { // Windows allows one per 24 h: the script says when it skipped
     const rp = st.items['restore-point'];
     st.progress = running(rp, 'applying', 0, list.length); render();
     const r = await backend.run(rp, 'apply').catch((e) => ({ code: -1, stderr: String(e) }));
-    try { rpNote = r.code === 0 ? JSON.parse(r.stdout).note ?? '' : t('restorePointFailed'); } catch { rpNote = ''; }
+    if (r.code === 0) { try { rpNote = JSON.parse(r.stdout).note ?? ''; } catch { rpNote = ''; } }
+    else {
+      await backend.journal(rp.id, null, null, null, 'apply', String(r.stderr ?? '').trim() || '?').catch(() => {});
+      rpNote = t('restorePointFailed');
+      aborted = await modal(`<h2>${t('restorePointFailed')}</h2><p class="note">${t('rpAsk')}</p><div class="btns"><button class="btn" value="cancel" autofocus>${t('cancel')}</button><button class="btn primary" value="ok">${t('rpContinue')}</button></div>`) !== 'ok';
+    }
   }
-  for (const { i, field, rows } of list) {
+  for (const [n, { i, field, rows }] of (aborted ? [] : list).entries()) {
     now = { i, field };
-    st.progress = running(i, 'applying', done.length, list.length); render();
+    st.progress = running(i, 'applying', n, list.length); render();
     const r = await backend.run(i, field, rows).catch((e) => ({ code: -1, stderr: String(e) }));
     stopped = !!st.progress.stopping;
-    if (r.code !== 0) {
+    ran.push(i);
+    if (r.code !== 0) { // one failure never stops the items that follow
       await fail(i, String(r.stderr ?? '').trim(), field, /scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : undefined);
-      break;
+      if (stopped) break;
+      continue;
     }
     let o = {};
-    try {
-      o = JSON.parse(r.stdout);
-      if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] });
-      if (o.note) { notes[i.id] = o.note; st.res[i.id] = { ...st.res[i.id], note: o.note }; } // actions (speed test, sfc...) show their result under the row
-    } catch { /* toggles print nothing */ }
+    try { o = JSON.parse(r.stdout); } catch { /* toggles print nothing */ }
+    if (o.note) { notes[i.id] = o.note; st.res[i.id] = { ...st.res[i.id], note: o.note }; } // actions (speed test, sfc...) show their result under the row
     stopped ||= !!o.stopped;
-    // Journal entry: how to revert this change later, and what the Journal screen shows. A run that did nothing gets none.
-    if (!(o.moved === 0 && (o.stopped || o.failed?.length))) await backend.journal(i.id, i[opposite(field)] ? opposite(field) : null, o.moved ?? rows?.length ?? null, o.bytes > 0 ? Math.round(o.bytes) : null, field);
-    if (o.failed?.length) await fail(i, o.failed.map((f) => `${f.path}: ${f.reason ?? ''}`).join('\n'), field, `${t('errSome', { n: o.failed.length })} ${why(o.failed[0].reason ?? '')}`);
-    done.push({ i, field });
-    if (i.reboot) st.reboot = true;
+    shutdown ||= !!o.shutdown;
+    if (!o.unchanged) { // "unchanged": the script found nothing to do, so no journal entry
+      if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] });
+      const undoField = i[opposite(field)] && !o.noUndo ? opposite(field) : null;
+      // Journal entry: how to revert this change later, and what the Journal screen shows. A run that did nothing gets none.
+      const logged = !(o.moved === 0 && (o.stopped || o.failed?.length));
+      if (logged) await backend.journal(i.id, undoField, o.moved ?? rows?.length ?? null, o.bytes > 0 ? Math.round(o.bytes) : null, field);
+      if (o.failed?.length) await fail(i, o.failed.map((f) => `${f.path}: ${f.reason ?? ''}`).join('\n'), field, `${t('errSome', { n: o.failed.length })} ${why(o.failed[0].reason ?? '')}`);
+      done.push({ i, field, undo: logged && !!undoField }); // without an entry, an undo would restore an older run
+      if (i.reboot) st.reboot = true;
+    }
     if (stopped) break;
   }
+  if (shutdown && !stopped) await startShutdown(); // only now: the whole run is over
   // Read the new state back (the video list takes a while: show it).
-  await readBack(done.map(({ i }) => i));
+  await readBack(ran);
   for (const [id, note] of Object.entries(notes)) st.res[id] = { ...st.res[id], note }; // e.g. why the DNS was left as it was
   } catch (e) { crash = e; } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
   if (crash) return fail(now?.i, String(crash?.message ?? crash), now?.field);
+  if (aborted) return toast(t('rpAborted'));
   const rpHtml = rpNote ? `<div>${esc(rpNote)}</div>` : '';
-  if (done.length) {
-    // A pick row switched back on is undone by switching it off again, not by the toast (the row numbers move after a new analysis).
-    const undoable = done.filter(({ i, field }) => i[opposite(field)] && !(i.pick && field === 'undo'));
-    const prefix = stopped ? `${t('stoppedMsg')} ` : '';
-    if (sums.length) {
-      const failed = sums.flatMap((s) => s.failed);
-      const key = sums.every((s) => s.i.bin) ? 'movedBin' : 'cleaned';
-      const rows = failed.map((f) => `<div>${esc(f.path)} <em>${esc(why(f.reason ?? ''))}</em></div>`).join('');
-      const freed = sums.reduce((n, s) => n + (s.bytes ?? 0), 0);
-      toast(prefix + t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0) }) + (freed > 0 ? ` · ${t('freedNow', { size: fmt(freed) })}` : ''), undoable.length ? () => undo(undoable) : null,
-        (failed.length ? `<details class="paths"><summary>${t('showFailed')}</summary>${rows}</details>` : '') + rpHtml);
-    } else toast(prefix + t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null, rpHtml);
-  }
+  if (!done.length) { if (Object.keys(notes).length) toast(Object.values(notes).join(' ')); return; }
+  // A pick row switched back on is undone by switching it off again, not by the toast (the row numbers move after a new analysis).
+  const undoable = done.filter(({ i, field, undo: can }) => can && !(i.pick && field === 'undo'));
+  const undoFn = undoable.length ? () => undo(undoable, undoable.length < done.length) : null;
+  const failed = sums.flatMap((s) => s.failed);
+  const rows = failed.map((f) => `<div>${esc(f.path)} <em>${esc(why(f.reason ?? ''))}</em></div>`).join('');
+  toast([stopped ? t('stoppedMsg') : '', sums.length ? summary(sums) : t('done')].filter(Boolean).join(' '), undoFn,
+    (failed.length ? `<details class="paths"><summary>${t('showFailed')}</summary>${rows}</details>` : '') + rpHtml);
 }
 
-async function undo(done) {
+// The message after a run, honest about space: deleted for good = freed; moved to the Recycle Bin = nothing gained until it is emptied.
+function summary(sums) {
+  const total = (l, k) => l.reduce((n, s) => n + (s[k] ?? 0), 0);
+  const comp = sums.filter((s) => s.i.stop), bin = sums.filter((s) => toBin(s.i) && !s.i.stop), gone = sums.filter((s) => !toBin(s.i));
+  const parts = [];
+  if (gone.length) parts.push(t('cleaned', { n: total(gone, 'moved') }) + (total(gone, 'bytes') > 0 ? ` · ${t('freedNow', { size: fmt(total(gone, 'bytes')) })}` : ''));
+  if (bin.length) parts.push(t('movedBin', { n: total(bin, 'moved'), size: total(bin, 'bytes') > 0 ? ` (${fmt(total(bin, 'bytes'))})` : '' }));
+  if (comp.length) parts.push(t('compressed', { n: total(comp, 'moved'), size: fmt(total(comp, 'bytes')) }));
+  const skipped = sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0);
+  if (skipped) parts.push(t('skipped', { f: skipped }));
+  return parts.join(' · ');
+}
+
+// ---------- shutdown after a compression: the bar counts down and can always cancel ----------
+let countdown;
+async function startShutdown() {
+  const i = st.items['shutdown-now'];
+  const r = await backend.run(i, 'apply').catch((e) => ({ code: -1, stderr: String(e) }));
+  if (r.code !== 0) return fail(i, String(r.stderr ?? '').trim(), 'apply');
+  st.shutdownAt = Date.now() + 60000;
+  countdown = setInterval(renderBar, 1000);
+  renderBar();
+}
+async function cancelShutdown() { // allowed while something else runs
+  const i = st.items['shutdown-cancel'];
+  const r = await backend.run(i, 'apply').catch((e) => ({ code: -1, stderr: String(e) }));
+  if (r.code !== 0) return fail(i, String(r.stderr ?? '').trim(), 'apply');
+  clearInterval(countdown); st.shutdownAt = null;
+  try { toast(JSON.parse(r.stdout).note); } catch { toast(t('done')); }
+  render();
+}
+
+async function undo(done, partial = false) {
   if (busyNow()) return;
   st.busy = true; render();
   const tick = setInterval(tickBar, 1000);
@@ -213,28 +247,40 @@ async function undo(done) {
       await readBack([i]);
     }
   } catch (e) { bad = true; fail(null, String(e?.message ?? e)); } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
-  if (!bad) toast(t('undone'));
+  if (!bad) toast(t(partial ? 'undonePartial' : 'undone'));
 }
 
 const rowLabels = (i, rows) => rows.map((n) => st.res[i.id].rows[n].label).join(', ');
 
-function confirmDialog(list) {
+// Resolves with the value of the button that closed it ('' with Esc).
+function modal(html) {
   const d = $('confirm');
-  const lost = list.filter(({ i, field }) => !i[opposite(field)] && !i.bin);
+  d.innerHTML = `<form method="dialog">${html}</form>`;
+  d.returnValue = ''; // Esc keeps the previous value, which would read as "ok"
+  return new Promise((res) => { d.onclose = () => res(d.returnValue); d.showModal(); });
+}
+
+async function confirmDialog(list) {
+  const lost = list.filter(({ i, field }) => !i[opposite(field)] && !toBin(i));
+  const bin = list.filter(({ i }) => toBin(i));
+  const size = (l) => l.reduce((s, { i }) => s + (i.kind === 'clean' ? st.res[i.id]?.bytes ?? 0 : 0), 0);
   const names = (l) => l.map(({ i, rows }) => (rows ? rowLabels(i, rows) : L(i.title))).join(', ');
+  // A switch (or a row switch, where "apply" switches the row off) says which way it goes.
+  const way = ({ i, field }) => (i.kind === 'toggle' ? t(field === 'apply' ? 'turnOn' : 'turnOff') : i.pick === 'switch' ? t(field === 'apply' ? 'turnOff' : 'turnOn') : '');
+  const line = (e) => [L(e.i.title), way(e), size([e]) ? fmt(size([e])) : '', e.i.advanced && !st.adv ? t('advancedTag') : ''].filter(Boolean).map(esc).join(' · ');
   const own = lost.filter(({ i }) => i.irreversible); // items that say it in their own words (e.g. "reinstallable from the Store")
   const rowsOf = ({ i, rows }) => (rows ? `<ul>${rows.map((n) => `<li>${esc(st.res[i.id].rows[n].label)}</li>`).join('')}</ul>` : '');
-  d.innerHTML = `<form method="dialog"><h2>${t('confirmTitle')}</h2>
-    <ul>${list.map((e) => `<li>${esc(L(e.i.title))}${e.tag ? ` · ${esc(e.tag)}` : ''}${rowsOf(e)}</li>`).join('')}</ul>
+  const answer = await modal(`<h2>${t('confirmTitle')}</h2>
+    <ul>${list.map((e) => `<li>${line(e)}${rowsOf(e)}</li>`).join('')}</ul>
+    ${size(list) ? `<p class="note">${t('confirmTotal', { size: fmt(size(list)) })}</p>` : ''}
     ${list.some(({ i }) => i.reboot) ? `<p class="note">${t('confirmRebootNote')}</p>` : ''}
-    ${list.some(({ i }) => i.bin) ? `<p class="note">${t('confirmBin')}</p>` : ''}
+    ${bin.length ? `<p class="note">${esc(t('confirmBin', { names: bin.map(({ i }) => L(i.title)).filter((x, n, a) => a.indexOf(x) === n).join(', ') }))}</p>` : ''}
     ${lost.length > own.length ? `<p class="note">${esc(t('confirmIrreversible', { names: names(lost.filter(({ i }) => !i.irreversible)) }))}</p>` : ''}
     ${own.map((e) => `<p class="note">${esc(L(e.i.irreversible).replace('{names}', names([e])))}</p>`).join('')}
     <label class="check"><input type="checkbox" id="rp"> ${t('restorePoint')}</label><p class="note">${t('restorePointNote')}</p>
-    <div class="btns"><button class="btn" value="cancel">${t('cancel')}</button><button class="btn primary" value="ok" autofocus>${t('confirmOk')}</button></div></form>`;
-  d.returnValue = ''; // Esc keeps the previous value, which would read as "ok"
+    <div class="btns"><button class="btn" value="cancel">${t('cancel')}</button><button class="btn primary" value="ok" autofocus>${t('confirmOk')}</button></div>`);
   // false = cancelled, 'ok' = apply, 'rp' = apply after a restore point
-  return new Promise((res) => { d.onclose = () => res(d.returnValue === 'ok' ? (d.querySelector('#rp').checked ? 'rp' : 'ok') : false); d.showModal(); });
+  return answer === 'ok' ? ($('confirm').querySelector('#rp').checked ? 'rp' : 'ok') : false;
 }
 
 let toastTimer;
@@ -270,6 +316,8 @@ function extra(i) {
   const r = st.res[i.id];
   if (!r) return '';
   return (r.note ? `<div class="desc">${esc(r.note)}</div>` : '')
+    + (i.kind === 'toggle' && !soon(i) && r.state === undefined && !st.slow.has(i.id) ? `<div class="desc warn">${t('stateUnread')}</div>` : '')
+    + (r.accept && st.items[r.accept] ? `<button class="btn" data-run="${esc(r.accept)}"${st.busy ? ' disabled' : ''}>${t('wingetAccept')}</button>` : '')
     + (r.skipped?.length ? `<div class="desc warn">${esc(t('skippedRunning', { names: r.skipped.join(', ') }))}</div>` : '')
     + (r.paths?.length ? `<details class="paths"><summary>${t('pathsFound', { n: r.paths.length })}</summary>${r.paths.map((p) => `<div>${esc(p)}</div>`).join('')}</details>` : '');
 }
@@ -378,9 +426,10 @@ function row(i) {
   const off = soon(i) ? ' disabled' : '';
   const name = esc(L(i.title));
   const lead = i.kind === 'clean' ? `<input type="checkbox" data-toggle="${i.id}" aria-label="${name}"${st.sel[i.id] ? ' checked' : ''}${off}>` : '';
+  const unread = st.res[i.id]?.state === undefined; // a switch never shows a position that was not read from Windows
   const end = {
-    toggle: `<button class="switch" role="switch" aria-checked="${!!st.sel[i.id]}" aria-label="${name}" data-toggle="${i.id}"${off}></button>`,
-    action: `<button class="btn" data-run="${i.id}"${off || (st.busy && !i.url ? ' disabled' : '')}>${t('run')}</button>`,
+    toggle: `<button class="switch" role="switch" aria-checked="${!unread && !!st.sel[i.id]}" aria-label="${name}" data-toggle="${i.id}"${off || (unread ? ` disabled title="${t('stateUnknown')}"` : '')}></button>`,
+    action: `<button class="btn" data-run="${i.id}"${off || (st.busy && !i.url && i.id !== 'shutdown-cancel' ? ' disabled' : '')}>${t('run')}</button>`,
   }[i.kind] ?? value(i);
   const badges = (i.recommended ? `<span class="badge">${t('recommended')}</span>` : '')
     + (i.reboot ? `<span class="badge reboot">${t('reboot')}</span>` : '')
@@ -392,14 +441,14 @@ function groups(m) {
   const order = Object.keys(m.groups ?? {});
   for (const i of m.items) if (!order.includes(i.group)) order.push(i.group);
   return order.map((g) => {
-    const items = m.items.filter((i) => i.group === g && !i.internal && !st.res[i.id]?.hidden); // a detect can say {hidden:true}: not relevant on this PC
+    const items = m.items.filter((i) => i.group === g && shown(i) && !st.res[i.id]?.hidden); // a detect can say {hidden:true}: not relevant on this PC
     return items.length ? `<section><div class="group-head">${esc(L(m.groups?.[g]) || g)}</div><div class="panel">${items.map(row).join('')}</div></section>` : '';
   }).join('');
 }
 
 function homeModules() {
-  const rows = st.mods.filter((m) => m.id !== 'home').map((m) => {
-    const items = m.items.filter((i) => st.res[i.id] && !st.res[i.id].hidden);
+  const rows = shownMods().filter((m) => m.id !== 'home').map((m) => {
+    const items = m.items.filter((i) => shown(i) && st.res[i.id] && !st.res[i.id].hidden);
     const free = items.filter((i) => i.kind === 'clean').reduce((s, i) => s + (st.res[i.id].bytes || 0), 0);
     const warn = items.filter((i) => st.res[i.id].ok === false).length; // checks shown orange
     const todo = items.filter((i) => i.kind === 'toggle' && i.recommended && st.res[i.id].state === false).length; // recommended settings still off
@@ -411,7 +460,7 @@ function homeModules() {
 }
 
 // Sidebar footer: the Journal screen and the settings profile.
-const footer = () => `<div class="foot"><button class="nav small${st.cur === 'journal' ? ' on' : ''}" data-nav="journal">${t('journal')}</button><button class="nav small" data-act="export">${t('exportProfile')}</button><button class="nav small" data-act="import">${t('importProfile')}</button></div>`;
+const footer = () => `<div class="foot"><div class="nav small adv"><span>${t('advanced')}</span><button class="switch" role="switch" aria-checked="${st.adv}" aria-label="${t('advanced')}" data-act="advanced"></button></div><button class="nav small${st.cur === 'journal' ? ' on' : ''}" data-nav="journal">${t('journal')}</button><button class="nav small" data-act="export">${t('exportProfile')}</button><button class="nav small" data-act="import">${t('importProfile')}</button></div>`;
 
 // Journal: newest first. "Annuler" only on the newest entry of an item that can be reverted (an older one would restore stale values).
 function journalRows() {
@@ -420,9 +469,11 @@ function journalRows() {
   const rows = st.journal.map((e, n) => {
     const i = st.items[e.itemId];
     if (e.error) return `<div class="row"><div class="txt"><div class="title">${esc(i ? L(i.title) : e.itemId)}<span class="badge reboot">${t('journalError')}</span></div><div class="desc">${esc(new Date(e.time * 1000).toLocaleString(lang))} · ${esc(why(e.error))}</div><details class="paths raw"><summary>${t('errDetail')}</summary><div>${esc(e.error)}</div></details></div></div>`;
-    const can = e.undo && e.action !== 'undo' && newest[e.itemId] === n && i?.[e.undo];
+    // Reverting is always possible; re-applying a hidden item is not.
+    const can = e.undo && e.action !== 'undo' && newest[e.itemId] === n && i?.[e.undo] && (e.undo === 'undo' || !i.advanced || st.adv);
     const when = new Date(e.time * 1000).toLocaleString(lang);
-    const parts = [when, e.rows != null ? t('journalRows', { n: e.rows }) : '', e.bytes ? t('freedNow', { size: fmt(e.bytes) }) : ''].filter(Boolean).join(' · ');
+    const space = i?.stop ? 'savedAfterBin' : i && toBin(i) ? 'inBin' : 'freedNow';
+    const parts = [when, e.rows != null ? t('journalRows', { n: e.rows }) : '', e.bytes ? t(space, { size: fmt(e.bytes) }) : ''].filter(Boolean).join(' · ');
     const badge = e.action === 'undo' ? `<span class="badge">${t('journalUndone')}</span>` : '';
     return `<div class="row"><div class="txt"><div class="title">${esc(i ? L(i.title) : e.itemId)}${badge}</div><div class="desc">${esc(parts)}</div></div>${can ? `<button class="btn" data-undo="${n}"${st.busy ? ' disabled' : ''}>${t('undo')}</button>` : `<span class="val">${t('journalNoUndo')}</span>`}</div>`;
   });
@@ -491,7 +542,7 @@ function importProfile() {
     if (!await readToggles()) return;
     const ok = (id, v) => typeof v === 'boolean' && st.items[id]?.kind === 'toggle' && !soon(st.items[id]) && !st.items[id].internal && st.res[id]?.state !== undefined;
     const known = Object.entries(prof.toggles).filter(([id, v]) => ok(id, v));
-    const list = known.filter(([id, v]) => st.res[id].state !== v).map(([id, v]) => ({ i: st.items[id], field: v ? 'apply' : 'undo', tag: t(v ? 'turnOn' : 'turnOff') }));
+    const list = known.filter(([id, v]) => st.res[id].state !== v).map(([id, v]) => ({ i: st.items[id], field: v ? 'apply' : 'undo' })); // hidden (advanced) ones are listed in the dialog too
     if (!list.length) return toast(t('profileSame', { n: Object.keys(prof.toggles).length - known.length }));
     const ans = await confirmDialog(list);
     if (ans) execute(list, ans === 'rp');
@@ -502,7 +553,7 @@ function importProfile() {
 function render() {
   const m = st.byId[st.cur];
   const list = $('list').scrollTop;
-  $('side').innerHTML = '<h2 class="brand"><img src="logo.svg" alt="" width="24" height="24">Cleanamax</h2>' + st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('') + diskWidget() + footer();
+  $('side').innerHTML = '<h2 class="brand"><img src="logo.svg" alt="" width="24" height="24">Cleanamax</h2>' + shownMods().map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('') + diskWidget() + footer();
   $('head').innerHTML = `<h1>${esc(m ? L(m.title) : t('journal'))}</h1>${st.cur === 'home' ? `<p>${t('homeSub')}</p><p id="running" role="status" hidden></p>` : ''}${backend.preview ? `<p>${t('preview')}</p>` : ''}`;
   $('list').innerHTML = m ? groups(m) + (st.cur === 'home' ? homeModules() : '') : journalRows();
   $('list').scrollTop = list;
@@ -525,9 +576,14 @@ function barButtons(list, n, scanned) {
   if (!n) return btn('scan', again);
   const clean = list.every((e) => e.i.kind === 'clean');
   const bytes = clean ? list.reduce((s, e) => s + (st.res[e.i.id]?.bytes ?? 0), 0) : 0;
-  const label = clean ? t('clean') + (bytes > 0 ? ` ${fmt(bytes)}` : '') : `${t(list.every((e) => e.field === 'apply' && st.byId.performance?.items.includes(e.i)) ? 'optimize' : 'apply')} (${n})`;
+  const files = compressing(list);
+  const verb = files ? 'compress' : list.every((e) => e.i.pick && toBin(e.i)) ? 'toBinBtn' : list.every((e) => e.field === 'apply' && st.byId.performance?.items.includes(e.i)) ? 'optimize' : 'apply';
+  const label = clean ? t('clean') + (bytes > 0 ? ` ${fmt(bytes)}` : '') : `${t(verb)} (${files || n})`;
   return btn('scan', again, 'link') + btn('apply', label);
 }
+
+// Files picked for compression (0 when the run is something else; the shutdown switch may ride along).
+const compressing = (list) => (list.every((e) => e.i.stop || e.i.id === 'shutdown-when-done') ? list.reduce((s, e) => s + (e.i.stop ? e.rows.length : 0), 0) : 0);
 
 const mmss = (s) => (s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`);
 
@@ -537,11 +593,13 @@ function renderBar() {
   const scanned = st.cur === 'home' ? st.mods.some((x) => st.scanned[x.id]) : st.scanned[st.cur];
   const p = st.busy && st.progress, d = p?.detail; // d = {file, n, of, filePct, pct} from a long script
   const time = p ? mmss(Math.floor((Date.now() - p.start) / 1000)) : '';
-  const info = p ? (d ? t('progressDetail', { ...d, name: p.title, time }) : t(p.key, { name: p.title, time })) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
+  const left = st.shutdownAt ? Math.max(0, Math.ceil((st.shutdownAt - Date.now()) / 1000)) : null;
+  const idle = scanned ? (n ? t('selected', { n }) + (compressing(list) ? ` · ${t('compressSlow')}` : '') : t('nothingSelected')) : t('scanFirst');
+  const info = left !== null ? t('shutdownIn', { s: left }) : p ? (d ? t('progressDetail', { ...d, name: p.title, time }) : t(p.key, { name: p.title, time })) : idle;
   if (p) p.pct = Math.max(p.pct ?? 0, Math.round(((p.done + (d ? d.pct / 100 : 0)) / p.total) * 100)); // never goes back
-  $('bar').hidden = st.cur === 'journal' && !st.busy; // nothing to analyse or apply there
+  $('bar').hidden = st.cur === 'journal' && !st.busy && left === null; // nothing to analyse or apply there
   $('bar').innerHTML = `${p ? `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><i style="width:${p.pct}%"></i></div>` : ''}<span class="info">${esc(info)}</span>
-    <div class="btns">${barButtons(list, n, scanned)}</div>`;
+    <div class="btns">${left !== null ? `<button class="btn primary big" data-act="noshutdown">${t('cancelShutdown')}</button>` : barButtons(list, n, scanned)}</div>`;
   // Seen from every page: a dot on the sidebar entry of each working module, and one line on Home. A disk map being drawn counts too.
   const drilling = Object.keys(st.map).filter((id) => st.map[id].busy);
   const ids = [...(p?.ids ?? []), ...drilling];
@@ -568,9 +626,12 @@ document.addEventListener('click', async (e) => {
   else if (toggle) { st.sel[toggle] = !st.sel[toggle]; render(); }
   else if (run) {
     const i = st.items[run];
-    if (i?.url) backend.openUrl(i.url);
+    if (run === 'shutdown-cancel') cancelShutdown();
+    else if (i?.url) backend.openUrl(i.url);
     else if (i && (!i.irreversible || await confirmDialog([{ i, field: 'apply' }]))) execute([{ i, field: 'apply' }]);
   } else if (act === 'scan') scan();
+  else if (act === 'advanced') setAdvanced(!st.adv);
+  else if (act === 'noshutdown') cancelShutdown();
   else if (act === 'stop') { if (st.progress) { st.progress.stopping = true; renderBar(); backend.stop().catch((x) => fail(null, String(x))); } }
   else if (act === 'closeerror') { st.error = null; render(); }
   else if (act === 'apply') { const list = pending(); const ans = list.length && await confirmDialog(list); if (ans) execute(list, ans === 'rp'); }
@@ -592,7 +653,7 @@ document.addEventListener('click', async (e) => {
   st.mods.forEach((m) => { st.byId[m.id] = m; });
   for (const m of st.mods) for (const i of m.items) {
     st.items[i.id] = i;
-    if (!soon(i) && (i.kind === 'toggle' || i.kind === 'clean')) st.sel[i.id] = !!i.default;
+    if (!soon(i) && i.kind === 'clean') st.sel[i.id] = !!i.default; // switches take the position Windows reports
   }
   render();
 })();
