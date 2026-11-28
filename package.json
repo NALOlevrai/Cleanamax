@@ -2,10 +2,11 @@
   "name": "cleanamax",
   "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build",
+    "build": "tauri build --no-bundle",
     "check": "node tools/validate-catalog.mjs",
     "preview": "node tools/preview.mjs"
   },

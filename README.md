@@ -1,7 +1,19 @@
 # Cleanamax
 
-Free Windows cleaner and optimizer by LAON Studio. Tauri v2 app: plain HTML/CSS/JS frontend, tiny Rust side.
+Free open-source Windows cleaner and optimizer, by LAON Studio. Tauri v2 app: plain HTML/CSS/JS frontend, tiny Rust side.
 Every feature is one entry in `catalog/`. The UI is generated from it.
+
+![Cleanamax, "Smoothness & latency" page](docs/screenshots/performance.png)
+
+**Status: early.** Only a few features work today (disk space, RAM speed, Game Mode, Game Bar, temp size). Most items are listed as "bientôt" (soon) and are disabled. The UI is French/English.
+
+## Download
+
+Get the single `Cleanamax.exe` from the [Releases](https://github.com/NALOlevrai/Cleanamax/releases) page. No installer, nothing to extract. Needs WebView2 (already in Windows 10/11). Nothing runs until you click "Analyser", and nothing changes until you confirm.
+
+## Security model
+
+The window never sends script text to the system. It sends `(item id, detect|apply|undo)` and Rust runs the PowerShell stored in the catalog embedded in the exe. The webview has a strict CSP (no remote content), only 5 allowed commands, and `open_url` only opens the project's GitHub page.
 
 ## Run
 
@@ -10,7 +22,7 @@ Needs Node, Rust (MSVC toolchain) and WebView2.
 ```
 npm install
 npm run dev       # the desktop app
-npm run build     # installer in src-tauri/target/release/bundle
+npm run build     # single exe: src-tauri/target/release/cleanamax.exe
 npm run check     # validate the catalog
 npm run preview   # browser preview at http://localhost:5173 (fake data, changes nothing)
 ```
@@ -19,10 +31,10 @@ npm run preview   # browser preview at http://localhost:5173 (fake data, changes
 
 - `catalog/<module>.json`: modules and their items. The only place to add or edit features.
 - `ui/`: frontend (`app.js` builds the screens, `i18n/` holds the app strings, `fake-backend.js` is the browser-preview fake).
-- `src-tauri/src/main.rs`: four commands (run PowerShell, read catalog, write journal, open https link). No feature logic.
+- `src-tauri/src/main.rs`: five commands (run a catalog item by id, read catalog, write journal, open an allow-listed link, reboot). No feature logic.
 - `tools/`: `validate-catalog.mjs`, `new-item.mjs`, `preview.mjs`.
 
-Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, itemId, undo}`.
+Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, itemId, undo}` (`undo` = the action that reverts it, run later by id).
 
 ## How to add a feature
 
@@ -69,3 +81,7 @@ New module: add `catalog/<id>.json` (`id` = file name, `icon` = inner SVG markup
 - Nothing runs at startup. Detect scripts run only on "Analyser".
 - TODO: admin elevation (see the comment in `main.rs`). Items needing admin rights will fail until then.
 - Not built yet: journal screen, "freed since the start" counter, settings export/import, restore point before cleaning.
+
+## License
+
+GPL-3.0-only, see `LICENSE`.

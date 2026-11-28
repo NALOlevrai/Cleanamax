@@ -5,9 +5,10 @@ const call = (cmd, args) => T.core.invoke(cmd, args);
 const real = {
   preview: false,
   catalog: () => call('read_catalog'),
-  // field = "detect" | "apply" | "undo": returns {code, stdout, stderr}
-  run: (item, field) => call('run_ps', { script: item[field] }),
-  journal: (entries) => call('journal_append', { entries }),
+  // field = "detect" | "apply" | "undo": Rust runs that script of the item (by id). Returns {code, stdout, stderr}
+  run: (item, field) => call('run_item', { itemId: item.id, action: field }),
+  journal: (itemId, undo) => call('journal_append', { itemId, undo }),
+  reboot: () => call('reboot'),
   openUrl: (url) => call('open_url', { url }),
 };
 

@@ -77,7 +77,7 @@ async function execute(list) {
     const r = await backend.run(i, field).catch((e) => ({ code: -1, stderr: String(e) }));
     if (r.code !== 0) { toast(t('failed', { name: L(i.title) })); break; }
     // Journal entry: how to revert this change later.
-    await backend.journal([{ time: new Date().toISOString(), itemId: i.id, undo: i[opposite(field)] ?? null }]);
+    await backend.journal(i.id, i[opposite(field)] ? opposite(field) : null);
     done.push({ i, field });
     if (i.reboot) st.reboot = true;
   }
@@ -198,7 +198,7 @@ document.addEventListener('click', async (e) => {
   } else if (act === 'scan') scan();
   else if (act === 'apply') { const list = pending(); if (list.length && await confirmDialog(list)) execute(list); }
   else if (act === 'later') { st.reboot = false; render(); }
-  else if (act === 'reboot') { st.reboot = false; render(); backend.run({ apply: 'shutdown /r /t 10' }, 'apply'); }
+  else if (act === 'reboot') { st.reboot = false; render(); backend.reboot(); }
 });
 
 (async () => {

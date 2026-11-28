@@ -9,12 +9,10 @@
     "windows": [
       { "title": "Cleanamax", "width": 1100, "height": 760, "minWidth": 820, "minHeight": 560 }
     ],
-    "security": { "csp": null }
+    "security": { "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'" }
   },
   "bundle": {
-    "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/icon.ico"],
-    "resources": { "../catalog": "catalog" }
+    "active": false,
+    "icon": ["icons/icon.ico"]
   }
 }

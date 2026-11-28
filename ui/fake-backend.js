@@ -25,6 +25,7 @@ export const fake = {
     if (item.kind === 'toggle') toggles[item.id] = field === 'apply';
     return ok();
   },
-  journal: async (entries) => console.log('journal', entries),
+  journal: async (itemId, undo) => console.log('journal', itemId, undo),
+  reboot: async () => console.log('reboot'),
   openUrl: async (url) => console.log('openUrl', url),
 };
