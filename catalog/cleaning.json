@@ -28,8 +28,8 @@
         "en": "User temporary files"
       },
       "desc": {
-        "fr": "Dossier %TEMP% : supprimés pour de bon, fichiers verrouillés ignorés",
-        "en": "%TEMP% folder: permanently deleted, locked files skipped"
+        "fr": "Fichiers de plus de 7 jours ; les dossiers d'applis ouvertes sont sautés",
+        "en": "Files older than 7 days; folders of running apps are skipped"
       },
       "kind": "clean",
       "group": "safe",
@@ -37,8 +37,8 @@
       "recommended": true,
       "reboot": false,
       "default": true,
-      "detect": "$f=Get-ChildItem -LiteralPath $env:TEMP -Recurse -Force -File -ErrorAction SilentlyContinue; $b=($f | Measure-Object Length -Sum).Sum; @{bytes=[int64]$b; count=@($f).Count} | ConvertTo-Json -Compress",
-      "apply": "$m=0; $f=@(); Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $_.FullName) { $f += @{ path = $_.FullName; reason = 'in use' } } else { $m++ } }; @{ moved = $m; failed = $f } | ConvertTo-Json -Compress -Depth 3"
+      "detect": "Invoke-TempClean $false",
+      "apply": "Invoke-TempClean $true"
     },
     {
       "id": "temp-windows",

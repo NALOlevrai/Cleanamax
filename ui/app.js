@@ -97,7 +97,7 @@ async function execute(list) {
       const failed = sums.flatMap((s) => s.failed);
       const key = sums.every((s) => s.i.bin) ? 'movedBin' : 'cleaned';
       const rows = failed.map((f) => `<div>${esc(f.path)} <em>${esc(f.reason ?? '')}</em></div>`).join('');
-      toast(t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: failed.length }), null,
+      toast(t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0) }), null,
         failed.length ? `<details class="paths"><summary>${t('showFailed')}</summary>${rows}</details>` : '');
     } else toast(t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null);
   }

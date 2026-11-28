@@ -24,6 +24,35 @@ public static class Cm {
         try { foreach (var s in d.EnumerateDirectories()) if (!Link(s)) Sum(s, t); } catch { }
     }
 
+    // Files under dir last written before cutoff: {bytes, files, failed}. With del, deletes them (failures counted, paths
+    // listed in `failed`, max 50) and then the folders that are empty and also older than cutoff.
+    // Top-level folders named in skip are left alone. Same walk for both modes, so detect = apply.
+    public static long[] Old(string dir, DateTime cutoff, string[] skip, bool del, List<string> failed) {
+        var t = new long[3];
+        OldDir(new DirectoryInfo(dir), cutoff, new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase), del, failed, t, true);
+        return t;
+    }
+    static void OldDir(DirectoryInfo d, DateTime cutoff, HashSet<string> skip, bool del, List<string> failed, long[] t, bool top) {
+        try {
+            foreach (var f in d.EnumerateFiles()) {
+                try {
+                    if (f.LastWriteTime >= cutoff) continue;
+                    long len = f.Length;
+                    if (del) { f.Attributes = FileAttributes.Normal; f.Delete(); }
+                    t[0] += len; t[1]++;
+                } catch { t[2]++; if (failed.Count < 50) failed.Add(f.FullName); }
+            }
+        } catch { }
+        try {
+            foreach (var s in d.EnumerateDirectories()) {
+                if (Link(s) || (top && skip.Contains(s.Name))) continue;
+                bool old = s.LastWriteTime < cutoff; // read before deleting inside it, which touches the date
+                OldDir(s, cutoff, skip, del, failed, t, false);
+                if (del && old) { try { s.Delete(false); } catch { } } // only succeeds when empty
+            }
+        } catch { }
+    }
+
     // Size of the folders directly under each root, plus those up to 2 levels under `deep` (the user profile).
     // One pass per root, roots in parallel. A root that contains `deep` lists the folders under it, not itself.
     public static Dictionary<string, long> Tree(string[] roots, string deep) {
