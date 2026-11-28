@@ -48,6 +48,25 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Freed"
+    },
+    {
+      "id": "deletion-log",
+      "title": {
+        "fr": "Liste des suppressions",
+        "en": "Deletion list"
+      },
+      "desc": {
+        "fr": "Ce que les nettoyages ont supprimé, fichier par fichier",
+        "en": "What the cleanups removed, entry by entry"
+      },
+      "kind": "action",
+      "group": "summary",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "internal": true,
+      "apply": "Write-DelLogPath"
     }
   ]
 }

@@ -272,7 +272,7 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "apply": "Invoke-Change 'cleanmgr.exe /d' { Start-Process -FilePath cleanmgr.exe -ArgumentList '/d', $env:SystemDrive }; Write-Json @{ note = T 'Nettoyage de disque ouvert : choisis \"Nettoyer les fichiers syst\\u00e8me\".' 'Disk Cleanup opened: choose \"Clean up system files\".' }"
+      "apply": "Invoke-Change 'cleanmgr.exe /d' { Start-Process -FilePath cleanmgr.exe -ArgumentList '/d', $env:SystemDrive }; Write-DelLog 'opened' 'Windows Disk Cleanup' 'what is ticked in its window is not listed'; Write-Json @{ note = T 'Nettoyage de disque ouvert : choisis \"Nettoyer les fichiers syst\\u00e8me\".' 'Disk Cleanup opened: choose \"Clean up system files\".' }"
     },
     {
       "id": "old-app-versions",
@@ -543,7 +543,7 @@
       "reboot": false,
       "default": false,
       "detect": "Write-HibernateState",
-      "apply": "Invoke-Change 'powercfg /h off' { powercfg.exe /h off; if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' } }",
+      "apply": "Invoke-Change 'powercfg /h off' { powercfg.exe /h off; if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' } }; Write-DelLog 'removed' \"$env:SystemDrive\\hiberfil.sys\" 'hibernation turned off'",
       "undo": "Invoke-Change 'powercfg /h on' { powercfg.exe /h on; if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' } }"
     },
     {

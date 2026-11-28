@@ -26,19 +26,27 @@ public static class Cm {
     // One rule for a temp folder, {bytes, files, failed}: a top-level file goes if not written since cutoff; a top-level
     // folder is a unit, kept whole if anything inside it (any depth) was written since cutoff, removed whole otherwise.
     // With del it deletes (a locked file counts in `failed`, paths listed, max 50). Top-level folders named in skip are kept.
-    // Same walk for detect and apply, so the sizes match.
-    public static long[] Old(string dir, DateTime cutoff, string[] skip, bool del, List<string> failed) {
+    // Same walk for detect and apply, so the sizes match. log(how, path, note), only when deleting: one call per top-level file,
+    // two per top-level folder ("deleting" before, so a killed script still names it, then the result).
+    public static long[] Old(string dir, DateTime cutoff, string[] skip, bool del, List<string> failed, Action<string, string, string> log = null) {
+        if (!del) log = null;
         var t = new long[3];
         var keep = new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase);
         var root = new DirectoryInfo(dir);
         try {
-            foreach (var f in root.EnumerateFiles()) if (f.LastWriteTime < cutoff) Take(f, del, failed, t);
+            foreach (var f in root.EnumerateFiles()) if (f.LastWriteTime < cutoff) {
+                bool ok = Take(f, del, failed, t);
+                if (log != null) log(ok ? "deleted" : "failed", f.FullName, ok ? "" : "in use");
+            }
         } catch { }
         try {
             foreach (var s in root.EnumerateDirectories()) {
                 if (Link(s) || keep.Contains(s.Name) || Recent(s, cutoff)) continue;
+                if (log != null) log("deleting", s.FullName, "folder");
+                long n = t[1], k = t[2];
                 TakeDir(s, del, failed, t);
                 if (del) { try { s.Delete(false); } catch { } }
+                if (log != null) { s.Refresh(); log(s.Exists ? "partly deleted" : "deleted", s.FullName, "folder: " + (t[1] - n) + " file(s) deleted, " + (t[2] - k) + " in use"); }
             }
         } catch { }
         return t;
@@ -53,12 +61,12 @@ public static class Cm {
         return false;
     }
     public static bool Recent(string dir, DateTime cutoff) { return Recent(new DirectoryInfo(dir), cutoff); }
-    static void Take(FileInfo f, bool del, List<string> failed, long[] t) {
+    static bool Take(FileInfo f, bool del, List<string> failed, long[] t) {
         try {
             long len = f.Length;
             if (del) { f.Attributes = FileAttributes.Normal; f.Delete(); }
-            t[0] += len; t[1]++;
-        } catch { t[2]++; if (failed.Count < 50) failed.Add(f.FullName); }
+            t[0] += len; t[1]++; return true;
+        } catch { t[2]++; if (failed.Count < 50) failed.Add(f.FullName); return false; }
     }
     static void TakeDir(DirectoryInfo d, bool del, List<string> failed, long[] t) {
         try { foreach (var f in d.EnumerateFiles()) Take(f, del, failed, t); } catch { }

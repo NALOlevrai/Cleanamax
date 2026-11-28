@@ -21,7 +21,7 @@ const read = (f) => fs.readFileSync(path.join(root, 'src-tauri', f), 'utf8');
 // Keep in sync with powershell() in main.rs.
 const prevFile = path.join(os.tmpdir(), `cleanamax-prev-${id}${dry ? '-dry' : ''}.json`);
 const run = (script, hex = '') => spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '-'], {
-  input: `[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $_.DeviceID + '\\' })\n${hex}${read('prelude.ps1')}\n${script}\nexit $LASTEXITCODE\n`,
+  input: `[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $_.DeviceID + '\\' })\n${hex}${read('prelude.ps1')}\n$ItemId='${id}'\n${script}\nexit $LASTEXITCODE\n`,
   encoding: 'utf8', env: { ...process.env, CM_SRC: read('cm.cs'), CM_DRYRUN: dry ? '1' : '' }, maxBuffer: 1 << 26,
 });
 

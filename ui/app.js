@@ -383,7 +383,18 @@ function journalRows() {
     const badge = e.action === 'undo' ? `<span class="badge">${t('journalUndone')}</span>` : '';
     return `<div class="row"><div class="txt"><div class="title">${esc(i ? L(i.title) : e.itemId)}${badge}</div><div class="desc">${esc(parts)}</div></div>${can ? `<button class="btn" data-undo="${n}">${t('undo')}</button>` : `<span class="val">${t('journalNoUndo')}</span>`}</div>`;
   });
-  return rows.length ? `<section><div class="panel">${rows.reverse().join('')}</div></section>` : `<p class="desc">${t('journalEmpty')}</p>`;
+  const list = `<section><div class="panel"><div class="row"><div class="txt"><div class="title">${t('delLog')}</div><div class="desc">${t('delLogNote')}</div></div><button class="btn" data-act="dellog">${t('open')}</button></div></div></section>`;
+  return list + (rows.length ? `<section><div class="panel">${rows.reverse().join('')}</div></section>` : `<p class="desc">${t('journalEmpty')}</p>`);
+}
+
+// The deletion list is a file next to the journal: the script says where it is, "reveal" shows it in Explorer.
+async function showDeletions() {
+  try {
+    const r = await backend.run(st.items['deletion-log'], 'apply');
+    if (r.code !== 0) throw new Error(r.stderr);
+    const { path } = JSON.parse(r.stdout);
+    if (path) await backend.reveal(path); else toast(t('delLogEmpty'));
+  } catch { toast(t('failed', { name: t('delLog') })); }
 }
 
 async function undoEntry(n) {
@@ -486,6 +497,7 @@ document.addEventListener('click', async (e) => {
   } else if (act === 'scan') scan();
   else if (act === 'apply') { const list = pending(); const ans = list.length && await confirmDialog(list); if (ans) execute(list, ans === 'rp'); }
   else if (act === 'export') exportProfile();
+  else if (act === 'dellog') showDeletions();
   else if (act === 'import') importProfile();
   else if (act === 'later') { st.reboot = false; render(); }
   else if (act === 'reboot') { st.reboot = false; render(); backend.reboot(); }

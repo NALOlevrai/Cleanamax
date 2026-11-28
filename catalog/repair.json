@@ -75,7 +75,7 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "apply": "Invoke-Tool \"$env:SystemRoot\\System32\\dism.exe\" @(\"/Online\",\"/Cleanup-Image\",\"/StartComponentCleanup\") -Strict",
+      "apply": "Write-DelLog 'running' 'DISM /StartComponentCleanup' 'removes old component versions'; Invoke-Tool \"$env:SystemRoot\\System32\\dism.exe\" @(\"/Online\",\"/Cleanup-Image\",\"/StartComponentCleanup\") -Strict",
       "irreversible": {
         "fr": "Les anciennes versions retirées ne reviennent pas (les mises à jour Windows continuent de marcher). Peut durer 10 à 20 minutes : la barre du bas compte les secondes.",
         "en": "The old versions removed do not come back (Windows updates keep working). Can take 10 to 20 minutes: the bottom bar counts the seconds."

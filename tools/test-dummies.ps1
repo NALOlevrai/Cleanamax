@@ -11,6 +11,8 @@ function New-File([string]$P, [int]$Kb = 4, [int]$HoursOld = 0) { New-Item -Item
 $root = "$env:TEMP\cleanamax-dummy"
 if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 New-Item -ItemType Directory -Path $root | Out-Null
+$DelLog = "$root\log\deletions.log"; $ItemId = 'dummy-test' # never the real deletion log
+function Test-Logged([string]$How, [string]$What) { [bool](@(Get-Content -LiteralPath $DelLog -ErrorAction SilentlyContinue) | Where-Object { $c = $_ -split "`t"; $c[1] -eq 'dummy-test' -and $c[2] -eq $How -and $c[3] -eq $What }) }
 $json = { param($s) $s | ConvertFrom-Json }
 
 # 1. Temp rule on a dummy folder: old file and cold folder go, a folder with a fresh file stays; detect and apply agree.
@@ -83,6 +85,31 @@ $real = $env:USERPROFILE; $env:USERPROFILE = $u
 try { $o = @(Get-VscodeOrphans | ForEach-Object { Split-Path $_ -Leaf }); $codeRuns = [bool](Get-Process -Name Code -ErrorAction SilentlyContinue) } finally { $env:USERPROFILE = $real }
 if ($codeRuns) { Check 'vscode: skipped while VS Code runs' (-not $o -and $script:Skipped -contains 'VS Code') }
 else { Check 'vscode: only unlisted folders' (($o | Sort-Object) -join ',' -eq 'gone.ext-2.0.0,old.ext-0.9.0') }
+
+# 7. Deletion log: what the runs above removed, then failures, dry run, rows, parallel writers and rotation.
+Check 'log: temp file, whole folder (before and after), kept folder absent' ((Test-Logged 'deleted' "$t\old.tmp") -and (Test-Logged 'deleting' "$t\cold") -and (Test-Logged 'deleted' "$t\cold") -and -not (Select-String -LiteralPath $DelLog -SimpleMatch "$t\busy" -Quiet))
+Check 'log: file cleaner files, locked one not listed, empty folder' ((Test-Logged 'deleted' "$f\a.dmp") -and (Test-Logged 'deleted' "$f\sub\b.dmp") -and (Test-Logged 'deleted' "$f\sub") -and -not (Test-Logged 'deleted' "$f\locked.dmp"))
+Check 'log: Recycle Bin move' (Test-Logged 'recycled' "$s\steamapps\shadercache\222")
+$p = "$root\partial"; New-File "$p\dir\gone.bin" 4 48; New-File "$p\dir\held.bin" 4 48; New-File "$p\held.tmp" 4 48
+$l1 = [IO.File]::Open("$p\dir\held.bin", 'Open', 'Read', 'None'); $l2 = [IO.File]::Open("$p\held.tmp", 'Open', 'Read', 'None')
+$null = Invoke-TempClean $true $p
+Check 'log: partly deleted folder and failed file are named' ((Test-Logged 'partly deleted' "$p\dir") -and (Test-Logged 'failed' "$p\held.tmp"))
+try { Remove-ToBin "$p\dir" } catch { }
+Check 'log: a failed bin move is listed' (Test-Logged 'failed' "$p\dir")
+$l1.Close(); $l2.Close()
+$before = (Get-Item -LiteralPath $DelLog).Length
+$DryRun = $true; New-File "$p\dry\x.bin" 4 48; $null = Invoke-TempClean $true "$p\dry"; $null = Invoke-FileClean (Get-FilesUnder @("$p\dry")) $true; Write-DelLog 'deleted' 'x'; $DryRun = $false
+Check 'log: a dry run deletes nothing and logs nothing' ((Test-Path "$p\dry\x.bin") -and (Get-Item -LiteralPath $DelLog).Length -eq $before)
+Invoke-Row 'dummy' { } 'program Dummy'; try { Invoke-Row 'dummy' { throw 'nope' } 'driver oem0.inf' } catch { }
+$rk = 'HKCU:\Software\CleanamaxDummy'; $null = New-Item -Path $rk -Force; Set-ItemProperty -LiteralPath $rk -Name 'v' -Value 1; Write-Reg $rk 'v' $null $null; Write-Reg $rk 'absent' $null $null; Remove-Item -LiteralPath $rk
+Check 'log: rows (done and failed) and a removed registry value' ((Test-Logged 'removed' 'program Dummy') -and (Test-Logged 'failed' 'driver oem0.inf') -and (Test-Logged 'removed' "registry $rk [v]") -and -not (Test-Logged 'removed' "registry $rk [absent]"))
+$jobs = 1..4 | ForEach-Object { Start-Job -ArgumentList $src, $DelLog, $_ { param($src, $log, $n) . (Join-Path $src 'prelude.ps1'); $DelLog = $log; $ItemId = 'dummy-test'; 1..50 | ForEach-Object { Write-DelLog 'deleted' "job$n-$_" } } }
+$null = $jobs | Wait-Job; $jobs | Remove-Job
+Check 'log: 4 parallel writers lose nothing' (@(Select-String -LiteralPath $DelLog -Pattern "`tjob\d-\d+`t").Count -eq 200)
+$DelLogMax = 100; Write-DelLog 'deleted' 'after-rotation'
+Check 'log: rotates by size' ((Test-Path "$root\log\deletions.old.log") -and @(Get-Content -LiteralPath $DelLog).Count -eq 1)
+$DelLog = "$root\log" # a folder: writing fails
+Check 'log: a logging error stays silent' $(try { Write-DelLog 'deleted' 'x'; $true } catch { $false })
 
 Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 } else { 'all ok' }

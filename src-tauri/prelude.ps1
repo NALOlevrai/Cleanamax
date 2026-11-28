@@ -41,6 +41,26 @@ function Test-BinFits([string]$Path) {
   if ($size -gt $limit) { return (T 'Trop gros pour la corbeille' 'Too big for the Recycle Bin') }
 }
 
+# ---------- Deletion log: one line per thing removed (date, item, how, path or name, note; tab separated), next to the journal. ----------
+# Two files of 5 MB at most. The mutex keeps parallel scripts from mixing lines or rotating twice. A logging error never breaks a cleaning.
+$DelLog = "$env:APPDATA\Cleanamax\deletions.log"
+$DelLogMax = 5MB
+function Write-DelLog([string]$How, [string]$What, [string]$Note) {
+  if ($DryRun) { return }
+  try {
+    $line = (@((Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $ItemId, $How, $What, $Note) | ForEach-Object { $_ -replace '[\r\n\t]+', ' ' }) -join "`t"
+    $m = New-Object Threading.Mutex($false, 'Local\Cleanamax-deletions'); $got = $false
+    try {
+      try { $got = $m.WaitOne(2000) } catch [Threading.AbandonedMutexException] { $got = $true } # a killed script held it
+      [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($DelLog))
+      if (([IO.FileInfo]$DelLog).Exists -and ([IO.FileInfo]$DelLog).Length -gt $DelLogMax) { Move-Item -LiteralPath $DelLog -Destination ($DelLog -replace '\.log$', '.old.log') -Force -ErrorAction SilentlyContinue }
+      [IO.File]::AppendAllText($DelLog, "$line`r`n")
+    } finally { if ($got) { $m.ReleaseMutex() }; $m.Dispose() }
+  } catch { }
+}
+# The Journal screen's button: the UI shows this path with its "reveal" command (nothing while nothing was logged).
+function Write-DelLogPath { $p = $null; if (Test-Path -LiteralPath $DelLog) { $p = $DelLog }; Write-Json @{ path = $p } }
+
 # Send one file or folder to the Recycle Bin (never a permanent delete). Throws if it is still there afterwards.
 function Remove-ToBin([string]$Path) {
   if ($Path -notmatch '^[A-Za-z]:\\[^\\]') { throw "refusing a relative path or drive root: $Path" } # "C:" alone would mean the current folder
@@ -48,10 +68,11 @@ function Remove-ToBin([string]$Path) {
   if (-not (Test-Path -LiteralPath $p)) { return }
   Use-Cm
   $why = Test-BinFits $p
-  if ($why) { throw $why }
+  if ($why) { Write-DelLog 'failed' $p $why; throw $why }
   if ($DryRun) { [Console]::Error.WriteLine("[dry] Recycle Bin: $p"); return }
   $r = [Cm]::Trash($p)
-  if (Test-Path -LiteralPath $p) { throw "not moved to the Recycle Bin (code $r)" }
+  if (Test-Path -LiteralPath $p) { $why = "not moved to the Recycle Bin (code $r)"; Write-DelLog 'failed' $p $why; throw $why }
+  Write-DelLog 'recycled' $p
 }
 
 # @(bytes, files) of a folder or a single file.
@@ -102,7 +123,7 @@ function Invoke-TempClean([bool]$Delete, [string]$Dir = $env:TEMP) {
     if ($key.Length -ge 4 -and @($running | Where-Object { $_.StartsWith($key) })) { $skip += $d.Name; $skipped += $d.Name }
   }
   $failed = New-Object 'System.Collections.Generic.List[string]'
-  $t = [Cm]::Old($Dir, (Get-Date).AddHours(-24), [string[]]$skip, $Delete, $failed)
+  $t = [Cm]::Old($Dir, (Get-Date).AddHours(-24), [string[]]$skip, ($Delete -and -not $DryRun), $failed, { param($how, $p, $note) Write-DelLog $how $p $note })
   if ($Delete) { @{ moved = $t[1]; bytes = $t[0]; ignored = $t[2]; failed = @($failed | ForEach-Object { @{ path = $_; reason = 'in use' } }) } | ConvertTo-Json -Compress -Depth 3 }
   else { @{ bytes = $t[0]; count = $t[1]; skipped = $skipped } | ConvertTo-Json -Compress }
 }
@@ -174,7 +195,7 @@ function Get-RegVal([string]$P, [string]$N) {
 }
 function Write-Reg($P, $N, $V, $T) {
   Invoke-Change "$P  $N = $V" {
-    if ($null -eq $V) { Remove-ItemProperty -LiteralPath $P -Name $N -ErrorAction SilentlyContinue }
+    if ($null -eq $V) { $had = Get-RegVal $P $N; Remove-ItemProperty -LiteralPath $P -Name $N -ErrorAction SilentlyContinue; if ($had -and -not (Get-RegVal $P $N)) { Write-DelLog 'removed' "registry $P [$N]" "was $($had.v)" } }
     else { if (-not (Test-Path -LiteralPath $P)) { New-Item -Path $P -Force | Out-Null }; Set-ItemProperty -LiteralPath $P -Name $N -Value $V -Type $T }
   }
 }
@@ -323,7 +344,13 @@ function Get-PickedKeys { if ($null -ne $AnalysedHex) { @((ConvertFrom-Hex $Anal
 # Keys to work on: the picked rows, else (undo from the "Annuler" toast) the ones the last apply recorded in $Prev.
 function Get-Targets { $k = Get-PickedKeys; if ($null -ne $k) { $k } elseif ($Prev -and $Prev.prev) { @(@($Prev.prev) | ForEach-Object { $_.key }) } else { @() } }
 function Get-PrevFor([string]$Key) { if ($Prev -and $Prev.prev) { @($Prev.prev) | Where-Object { $_.key -eq $Key } | Select-Object -First 1 } }
-function Invoke-Row([string]$What, [scriptblock]$Do) { if ($DryRun) { [Console]::Error.WriteLine("[dry] $What") } else { $ErrorActionPreference = 'Stop'; & $Do } }
+# $Removes = what this row removes (program, driver, registry key...): goes to the deletion log, done or failed. Remove-ToBin logs itself.
+function Invoke-Row([string]$What, [scriptblock]$Do, [string]$Removes) {
+  if ($DryRun) { [Console]::Error.WriteLine("[dry] $What"); return }
+  $ErrorActionPreference = 'Stop'
+  try { & $Do } catch { if ($Removes) { Write-DelLog 'failed' $Removes $_.Exception.Message }; throw }
+  if ($Removes) { Write-DelLog 'removed' $Removes }
+}
 # Run $Do (param($key), returns the prev record or nothing) on every key. One failure never stops the others.
 function Invoke-Each($Keys, [scriptblock]$Do) {
   $moved = 0; $failed = @(); $prev = @()
@@ -398,7 +425,7 @@ function Set-StartupKey([string]$Key, [bool]$Enable) {
   Invoke-Row "$sa  $name = $(if ($Enable) { 'enabled' } else { 'disabled' })" {
     if ($null -eq $bytes) { Remove-ItemProperty -LiteralPath $sa -Name $name -ErrorAction SilentlyContinue }
     else { if (-not (Test-Path -LiteralPath $sa)) { New-Item -Path $sa -Force | Out-Null }; Set-ItemProperty -LiteralPath $sa -Name $name -Value $bytes -Type Binary }
-  }
+  } $(if ($null -eq $bytes -and $old) { "registry $sa [$name]" })
   @{ key = $Key; v = $oldHex }
 }
 
@@ -488,12 +515,12 @@ function Remove-BloatKey([string]$Key) {
   $f = $Key -split "`t"
   if ($f[0] -eq 'onedrive') {
     $o = Get-OneDriveState; if (-not $o.present -or $o.blocked) { throw 'OneDrive not eligible' }
-    Invoke-Row "OneDrive: $($o.setup) /uninstall" { Get-Process OneDrive -ErrorAction SilentlyContinue | Stop-Process -Force; $p = Start-Process -FilePath $o.setup -ArgumentList '/uninstall' -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "uninstaller exit $($p.ExitCode)" } }
+    Invoke-Row "OneDrive: $($o.setup) /uninstall" { Get-Process OneDrive -ErrorAction SilentlyContinue | Stop-Process -Force; $p = Start-Process -FilePath $o.setup -ArgumentList '/uninstall' -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "uninstaller exit $($p.ExitCode)" } } "program OneDrive ($($o.setup))"
     return
   }
   $pkg = Get-BloatPackages | Where-Object { $f[0] -eq 'appx' -and $_.PackageFullName -eq $f[1] } | Select-Object -First 1
   if (-not $pkg) { throw 'package not found or not in the list' }
-  Invoke-Row "Remove-AppxPackage $($pkg.PackageFullName)" { Remove-AppxPackage -Package $pkg.PackageFullName }
+  Invoke-Row "Remove-AppxPackage $($pkg.PackageFullName)" { Remove-AppxPackage -Package $pkg.PackageFullName } "app $($pkg.PackageFullName)"
 }
 
 # ----- Registry leftovers (safe version): every key is exported to a .reg before it is removed -----
@@ -567,7 +594,7 @@ function Remove-RegKeys($Keys) {
       }
       $st.done[$path] = $true
     }
-    Invoke-Row "remove $path $(if ($isVal) { $f[2] })" { if ($isVal) { Remove-ItemProperty -LiteralPath $path -Name $f[2] } else { Remove-Item -LiteralPath $path -Recurse -Force } }
+    Invoke-Row "remove $path $(if ($isVal) { $f[2] })" { if ($isVal) { Remove-ItemProperty -LiteralPath $path -Name $f[2] } else { Remove-Item -LiteralPath $path -Recurse -Force } } "registry $path$(if ($isVal) { " [$($f[2])]" }) (backup in $dir)"
   }
   $r.prev = @{ dir = $dir }
   $r
@@ -875,7 +902,7 @@ function Remove-InactivePicked {
   Write-Each (Invoke-Each (Get-PickedKeys) { param($k)
     $d = Get-PnpDevice -InstanceId $k -ErrorAction SilentlyContinue
     if (-not (Test-InactiveOk $d)) { throw (T 'plus inactif ou pas dans la liste s\u00fbre' 'no longer inactive, or not in the safe list') }
-    Invoke-Row "pnputil /remove-device $k" { $o = & pnputil.exe /remove-device $k 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw $o.Trim() } }
+    Invoke-Row "pnputil /remove-device $k" { $o = & pnputil.exe /remove-device $k 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw $o.Trim() } } "device $($d.FriendlyName) [$k]"
   })
 }
 
@@ -1310,7 +1337,7 @@ function Remove-AppsPicked {
       $p = Start-Process @sp; [void]$p.Handle; $p.WaitForExit()
       for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $f[1]); $i++) { Start-Sleep -Seconds 1 } # some uninstallers hand over to another process
       if ($p.ExitCode -notin 0, 3010, 1641 -and (Test-Path -LiteralPath $f[1])) { throw "uninstaller exit code $($p.ExitCode)" }
-    }
+    } "program $name, folder '$($rec.loc)' ($e $a)"
     $script:Memo += $rec
   }
   if ($script:Memo) { Invoke-Change 'remember the uninstalled programs' { New-Item -ItemType Directory -Force -Path $AppDir | Out-Null; ConvertTo-Json -InputObject @(($memo + $script:Memo) | Select-Object -Last 30) -Compress | Set-Content -LiteralPath $UninstalledMemo -Encoding UTF8 } }
@@ -1415,14 +1442,17 @@ function Invoke-FileClean($Files, [bool]$Delete, $Roots) {
     if (-not (Test-Unlocked $f.FullName)) { $locked++; continue }
     if ($Delete) {
       if ($DryRun) { [Console]::Error.WriteLine("[dry] delete $($f.FullName)") }
-      else { try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { $failed += @{ path = $f.FullName; reason = 'in use' }; continue } }
+      else {
+        try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { $failed += @{ path = $f.FullName; reason = 'in use' }; Write-DelLog 'failed' $f.FullName $_.Exception.Message; continue }
+        Write-DelLog 'deleted' $f.FullName
+      }
     }
     $b += $f.Length; $n++
   }
   if ($Delete -and -not $DryRun) { # empty subfolders left behind (never the roots themselves)
     foreach ($r in @($Roots | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
       foreach ($d in (Get-ChildItem -LiteralPath $r -Directory -Recurse -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending)) {
-        if (-not (Get-ChildItem -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue }
+        if (-not (Get-ChildItem -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath $d.FullName)) { Write-DelLog 'deleted' $d.FullName 'empty folder' } }
       }
     }
   }
@@ -1457,7 +1487,7 @@ function Invoke-WuClean([bool]$Delete) {
         else { try { Stop-Service -Name $n -Force -ErrorAction Stop; $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30)); $stopped += $n } catch { } }
       }
     }
-    $t = [Cm]::Old($dir, $cut, [string[]]@(), (-not $DryRun), $failed)
+    $t = [Cm]::Old($dir, $cut, [string[]]@(), (-not $DryRun), $failed, { param($how, $p, $note) Write-DelLog $how $p $note })
   } finally {
     foreach ($n in $stopped) { if ($DryRun) { [Console]::Error.WriteLine("[dry] start service $n") } else { Start-Service -Name $n -ErrorAction SilentlyContinue } }
   }
@@ -1466,13 +1496,26 @@ function Invoke-WuClean([bool]$Delete) {
 
 # Recycle Bin (all drives): size from the Shell, apply = Clear-RecycleBin per drive. Real emptying: no undo.
 function Get-BinTotals { $n = 0; $b = 0; try { foreach ($it in (New-Object -ComObject Shell.Application).NameSpace(10).Items()) { $b += [int64]$it.Size; $n++ } } catch { }; @($b, $n) }
+# What the bin holds, by original path (the name Windows shows may hide the extension: taken back from the stored file).
+function Get-BinEntries {
+  try {
+    foreach ($it in (New-Object -ComObject Shell.Application).NameSpace(10).Items()) {
+      $n = [string]$it.Name; $x = [IO.Path]::GetExtension([string]$it.Path)
+      if ($x -and -not $it.IsFolder -and -not $n.EndsWith($x, 'OrdinalIgnoreCase')) { $n += $x }
+      @{ id = [string]$it.Path; path = "$($it.ExtendedProperty('System.Recycle.DeletedFrom'))\$n" }
+    }
+  } catch { }
+}
 function Invoke-BinClean([bool]$Delete) {
   $t = Get-BinTotals
   if (-not $Delete) { return (Write-Json @{ bytes = [int64]$t[0]; count = $t[1] }) }
+  $held = @(if (-not $DryRun) { Get-BinEntries })
+  foreach ($e in $held) { Write-DelLog 'deleting' $e.path 'emptying the Recycle Bin' } # before: still listed if the script is stopped halfway
   foreach ($d in $Drives) {
     if ($DryRun) { [Console]::Error.WriteLine("[dry] Clear-RecycleBin $d") } else { Clear-RecycleBin -DriveLetter $d.Substring(0, 1) -Force -ErrorAction SilentlyContinue }
   }
   $left = if ($DryRun) { @(0, 0) } else { Get-BinTotals }
+  if ($held.Count) { $still = @{}; foreach ($e in Get-BinEntries) { $still[$e.id] = $true }; foreach ($e in $held) { if ($still[$e.id]) { Write-DelLog 'failed' $e.path 'still in the Recycle Bin' } } }
   Write-Json @{ moved = $t[1] - $left[1]; bytes = [int64][math]::Max(0, $t[0] - $left[0]); failed = @() }
 }
 
@@ -1498,6 +1541,7 @@ function Invoke-ShadowCapApply {
   $c = Get-ShadowCap
   if (-not $c -and -not $DryRun) { Stop-Script 'System Protection has no storage on the system drive' }
   Set-ShadowCap '5%'
+  Write-DelLog 'ran' 'vssadmin: restore point storage capped at 5%' 'Windows may delete old restore points'
   Write-Json @{ prev = @{ drive = $env:SystemDrive; size = $(if ($c -and $c.max) { [string]$c.max } else { 'UNBOUNDED' }) } }
 }
 # The journal is a user-writable file and this runs as admin: only this drive and a plain size are accepted.
@@ -1651,10 +1695,13 @@ function Invoke-WinOldClean {
   $vc = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'
   $keys = @(@('Previous Installations', 'Temporary Setup Files') | Where-Object { Test-Path -LiteralPath "$vc\$_" })
   foreach ($k in $keys) { Write-Reg "$vc\$k" 'StateFlags0099' 2 'DWord' }
+  $old = @(Get-WinOldFolders)
+  Write-DelLog 'running' "cleanmgr /sagerun:99 ($($keys -join ', '))" ($old -join ', ')
   try {
     if ($DryRun) { [Console]::Error.WriteLine('[dry] cleanmgr /sagerun:99') } else { Start-Process -FilePath cleanmgr.exe -ArgumentList '/sagerun:99' -Wait -WindowStyle Hidden }
   } finally { foreach ($k in $keys) { Write-Reg "$vc\$k" 'StateFlags0099' $null $null } }
   $after = if ($DryRun) { $before } else { Get-WinOldBytes }
+  foreach ($p in $old) { if (Test-Path -LiteralPath $p) { Write-DelLog 'failed' $p 'still there, entirely or partly' } else { Write-DelLog 'deleted' $p 'by Disk Cleanup' } }
   Write-Json @{ moved = $keys.Count; bytes = [int64][math]::Max(0, $before - $after); failed = @() }
 }
 
@@ -1719,7 +1766,7 @@ function Remove-DriversPicked {
     $pub = ($k -split "`t")[0]
     if ($pub -notmatch '^oem\d+\.inf$' -or -not $cur[$pub.ToLower()]) { throw (T 'plus un ancien pilote inutilis\u00e9' 'no longer an old unused driver') }
     $sz = Get-DriverBytes $pub
-    Invoke-Row "pnputil /delete-driver $pub" { $o = & pnputil.exe /delete-driver $pub 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw $o.Trim() } }
+    Invoke-Row "pnputil /delete-driver $pub" { $o = & pnputil.exe /delete-driver $pub 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw $o.Trim() } } "driver $($k -replace "`t", ' ') $($cur[$pub.ToLower()].VerText)"
     $script:Freed += $sz
   }
   $r.bytes = [int64]$script:Freed

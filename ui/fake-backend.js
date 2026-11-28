@@ -60,6 +60,7 @@ export const fake = {
     await sleep(250);
     if (field === 'detect' && item.drill && rows) { await sleep(600); return ok(MAPROWS(rows[0] === 0 ? DRIVES_MAP[rows[1]].path : 'D:\\Programmes\\')); }
     if (field === 'detect') return ok(item.id in toggles ? { state: toggles[item.id] } : SAMPLES[item.id]);
+    if (item.id === 'deletion-log') return ok({ path: 'C:\\Users\\you\\AppData\\Roaming\\Cleanamax\\deletions.log' });
     if (item.kind === 'toggle') toggles[item.id] = field === 'apply';
     return ok(rows ? { moved: rows.length, failed: [] } : {});
   },

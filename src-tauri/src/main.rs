@@ -173,7 +173,8 @@ fn detected_paths(stdout: &str) -> Vec<String> {
 async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> Result<PsResult, String> {
     if !["detect", "apply", "undo"].contains(&action.as_str()) { return Err("bad action".into()); }
     let item = find_item(&item_id)?;
-    let script = item[action.as_str()].as_str().ok_or("item has no such script")?;
+    // $ItemId names the item in the deletion log (item_id equals a catalog id here: find_item).
+    let script = format!("$ItemId='{item_id}'\n{}", item[action.as_str()].as_str().ok_or("item has no such script")?);
     let timeout = timeout_secs(item);
     let bin = item["bin"] == true;
     let pick = item["pick"].is_string();
@@ -197,7 +198,7 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
         Some(paths.join("\n").bytes().map(|b| format!("{b:02x}")).collect::<String>())
     } else { None };
     let prev = if action == "undo" { last_prev_hex(&item_id) } else { None };
-    let res = tauri::async_runtime::spawn_blocking(move || powershell(script, hex.as_deref(), prev.as_deref(), timeout)).await.map_err(|e| e.to_string())??;
+    let res = tauri::async_runtime::spawn_blocking(move || powershell(&script, hex.as_deref(), prev.as_deref(), timeout)).await.map_err(|e| e.to_string())??;
     // An apply may print {"prev": ...}: what it replaced. It goes to the journal with the next journal_append, never through the UI.
     if action == "apply" && res.code == 0 {
         if let Some(p) = serde_json::from_str::<serde_json::Value>(&res.stdout).ok().and_then(|v| v.get("prev").cloned()) {
