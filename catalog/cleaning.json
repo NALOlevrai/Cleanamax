@@ -400,7 +400,8 @@
       "bin": true,
       "freed": true,
       "detect": "Get-EmptyRows",
-      "apply": "Remove-PickedToBin 'empty'"
+      "apply": "Remove-PickedToBin 'empty'",
+      "slow": true
     },
     {
       "id": "browser-cookies",
@@ -512,7 +513,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "Write-Rows (Get-BigVideos)"
+      "detect": "Write-Rows (Get-BigVideos)",
+      "slow": true
     }
   ]
 }

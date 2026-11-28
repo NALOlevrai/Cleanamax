@@ -35,8 +35,8 @@ npm run preview   # browser preview at http://localhost:5173 (fake data, changes
 
 - `catalog/<module>.json`: modules and their items. The only place to add or edit features.
 - `ui/`: frontend (`app.js` builds the screens, `i18n/` holds the app strings, `fake-backend.js` is the browser-preview fake).
-- `src-tauri/src/main.rs`: six commands (run a catalog item by id, read catalog, write journal, open an allow-listed link, reveal a path in Explorer, reboot). `prelude.ps1` (PowerShell helpers: `Remove-ToBin`, `Write-Stats`, project finders...) and `cm.cs` (fast folder walker, Recycle Bin call) are embedded too and prepended to every script. No feature logic.
-- `tools/`: `validate-catalog.mjs`, `test-restore.mjs` (checks undo ignores foreign journal keys), `new-item.mjs`, `preview.mjs`, `run-item.mjs <id> [detect|apply|undo] [--dry] [--only=<text>]` (runs one item the way the app does, prints the time; `--only` picks the rows of a pick list whose key contains the text; `apply`/`undo` are real, `--dry` only prints what would change).
+- `src-tauri/src/main.rs`: six commands (run a catalog item by id, read catalog, write journal, open an allow-listed link, reveal a path in Explorer, reboot). `prelude.ps1` (PowerShell helpers: `Remove-ToBin`, `Write-Stats`, project finders...) and `cm.cs` (fast folder walker, Recycle Bin call) are embedded too and prepended to every script. `cm.cs` is compiled once to `%LOCALAPPDATA%Cleanamaxcachecm-<hash>.dll` and loaded only if its SHA-256 matches the one stored next to it (otherwise rebuilt; if the cache cannot be used it is compiled in memory). Scripts never show a dialog: the Recycle Bin call is silent and refuses what does not fit in the bin ("Trop gros pour la corbeille") instead of deleting it for good. No feature logic.
+- `tools/`: `validate-catalog.mjs`, `test-restore.mjs` (checks undo ignores foreign journal keys), `new-item.mjs`, `preview.mjs`, `time-all.mjs [--conc=5]` (times every detect like "Tout analyser": total and the 5 slowest), `run-item.mjs <id> [detect|apply|undo] [--dry] [--only=<text>]` (runs one item the way the app does, prints the time; `--only` picks the rows of a pick list whose key contains the text; `apply`/`undo` are real, `--dry` only prints what would change).
 
 Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, itemId, undo, prev?}` (`undo` = the action that reverts it, run later by id). An `apply` may print `{"prev": ...}` (what it replaced); Rust stores it in the journal and hands it back to the item's `undo` as `$Prev`, so undo restores the previous value, not a default. Without a journal entry, `undo` falls back to a fixed "off" value. The journal is a user-writable file and the exe runs as admin, so `undo` scripts only accept `$Prev` entries for keys, services, plans and displays they own (`Restore-Regs`, `Restore-Plan`...).
 
@@ -45,7 +45,7 @@ Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, item
 1. `node tools/new-item.mjs performance my-new-setting` (appends a template item), or copy any item in `catalog/performance.json`.
 2. Fill the fields, then `npm run check`.
 
-Optional flags: `bin: true` when apply sends to the Recycle Bin (keys must then be plain paths); `freed: true` when apply prints `{"bytes":N}` for the Home counter; `internal: true` for an item only the app calls; `then: "<item id>"` to re-run another item's detect after apply (uninstaller, then its leftovers). Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the grey line), `kind`, `group` (must exist in the module's `groups`), `risk`, `recommended`, `reboot`, `default`, and the PowerShell scripts.
+Optional flags: `slow: true` (a heavy scan: "Analyser" runs it last and its row says "analyse…" until it lands; the other detects run 5 at a time), `timeout: <seconds>` (Rust kills the script and its child processes after this; default 120 s, 600 s for slow, clean and list items), `bin: true` when apply sends to the Recycle Bin (keys must then be plain paths); `freed: true` when apply prints `{"bytes":N}` for the Home counter; `internal: true` for an item only the app calls; `then: "<item id>"` to re-run another item's detect after apply (uninstaller, then its leftovers). Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the grey line), `kind`, `group` (must exist in the module's `groups`), `risk`, `recommended`, `reboot`, `default`, and the PowerShell scripts.
 
 | kind | looks like | needs |
 |---|---|---|
@@ -65,7 +65,7 @@ A `clean` apply may print `"bytes":N` (size of what it removed): Rust adds it to
 
 A `clean` detect may also return `"paths":[...]` (folders listed under the row) and `"skipped":[...]` (apps left alone because they run). Helpers from `prelude.ps1` do the usual work: `Write-Stats (Get-DevCaches)` for detect, `Remove-AllToBin (Get-DevCaches)` for apply.
 
-Never hardcode `C:`. Every script gets `$Drives` (roots of all fixed disks, e.g. `C:\`, `D:\`): loop over it to scan or clean any drive. A `detect` may return `{"drives":[{"letter","label","free","total","type"}]}` (see `disk-free`): the row and the sidebar widget then list every drive.
+Never hardcode `C:`. Every script gets `$Drives` (computed once by Rust: roots of all fixed disks, e.g. `C:\`, `D:\`): loop over it to scan or clean any drive. A `detect` may return `{"drives":[{"letter","label","free","total","type"}]}` (see `disk-free`): the row and the sidebar widget then list every drive.
 
 An item without the scripts its kind needs shows as "soon" and is disabled. `default` is the starting position before the first analysis; after "Analyser", toggles show the real Windows state.
 

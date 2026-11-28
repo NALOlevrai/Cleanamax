@@ -33,7 +33,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "Write-Rows (Get-BigFolders)"
+      "detect": "Write-Rows (Get-BigFolders)",
+      "slow": true
     },
     {
       "id": "big-files",
@@ -51,7 +52,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "Write-Rows (Get-BigFiles)"
+      "detect": "Write-Rows (Get-BigFiles)",
+      "slow": true
     },
     {
       "id": "known-dev-caches",
@@ -69,7 +71,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "Write-Rows (Get-DevCacheSizes)"
+      "detect": "Write-Rows (Get-DevCacheSizes)",
+      "slow": true
     },
     {
       "id": "duplicates",
@@ -94,7 +97,9 @@
       "irreversible": {
         "fr": "Les copies vont à la Corbeille (restaurables de là), pas d'annulation dans Cleanamax : {names}.",
         "en": "Copies go to the Recycle Bin (restore from there), no undo in Cleanamax: {names}."
-      }
+      },
+      "slow": true,
+      "timeout": 1800
     }
   ]
 }

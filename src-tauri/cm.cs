@@ -215,16 +215,24 @@ public static class Cm {
         return all;
     }
 
-    // Move a file or folder to the Recycle Bin. No NOCONFIRMATION flag on purpose: if Windows would
-    // delete it for good (too big for the bin) it asks first. Returns 0 on success.
+    // Move a file or folder to the Recycle Bin. Never shows UI (the script runs in a hidden process, nobody could answer): NOCONFIRMATION + NOERRORUI + SILENT.
+    // NOCONFIRMATION would let Windows delete for good what is too big for the bin, so Remove-ToBin checks Test-BinFits first. Returns 0 on success.
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct FileOp {
         public IntPtr hwnd; public uint func; public string from; public string to;
         public ushort flags; public bool aborted; public IntPtr mappings; public string title;
     }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref FileOp op);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool GetVolumeNameForVolumeMountPoint(string mp, System.Text.StringBuilder name, uint len);
+    // "{guid}" of the volume mounted at root ("C:\"), "" if unknown. Names the drive in the Recycle Bin settings.
+    public static string VolumeGuid(string root) {
+        var sb = new System.Text.StringBuilder(64);
+        string v = GetVolumeNameForVolumeMountPoint(root, sb, 64) ? sb.ToString() : "";
+        int a = v.IndexOf('{'), b = v.IndexOf('}');
+        return a >= 0 && b > a ? v.Substring(a, b - a + 1) : "";
+    }
     public static int Trash(string path) {
-        var op = new FileOp { func = 3, from = path + "\0", flags = 0x40 | 0x400 | 0x4 }; // DELETE, ALLOWUNDO|NOERRORUI|SILENT
+        var op = new FileOp { func = 3, from = path + "\0", flags = 0x40 | 0x400 | 0x4 | 0x10 }; // DELETE, ALLOWUNDO|NOERRORUI|SILENT|NOCONFIRMATION
         int r = SHFileOperation(ref op);
         return r != 0 ? r : (op.aborted ? 1 : 0);
     }

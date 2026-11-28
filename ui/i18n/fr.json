@@ -1,6 +1,8 @@
 {
   "analyze": "Analyser",
   "analyzing": "Analyse…",
+  "analysingRow": "analyse…",
+  "errorMsg": "Erreur : {msg}",
   "apply": "Appliquer la sélection",
   "selected": "{n} modification(s) sélectionnée(s)",
   "nothingSelected": "Rien de sélectionné",

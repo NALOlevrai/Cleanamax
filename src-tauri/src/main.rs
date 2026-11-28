@@ -28,10 +28,32 @@ fn find_item(id: &str) -> Result<&'static serde_json::Value, String> {
         .find(|i| i["id"] == id).ok_or_else(|| format!("unknown item: {id}"))
 }
 
-/// Run PowerShell source (fed through stdin, so no quoting problems).
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetLogicalDrives() -> u32;
+    fn GetDriveTypeW(root: *const u16) -> u32;
+}
+
+/// PowerShell array body of the roots of every fixed disk ('C:\','D:\'), asked to Windows once per run of the app (every script used to ask again, ~1 s each).
+fn drives() -> &'static str {
+    static D: OnceLock<String> = OnceLock::new();
+    D.get_or_init(|| {
+        let mask = unsafe { GetLogicalDrives() };
+        (0..26u8).filter(|n| (mask >> n) & 1 == 1).map(|n| (b'A' + n) as char)
+            .filter(|c| { let root: Vec<u16> = format!("{c}:\\").encode_utf16().chain([0]).collect(); unsafe { GetDriveTypeW(root.as_ptr()) == 3 } }) // DRIVE_FIXED
+            .map(|c| format!("'{c}:\\'")).collect::<Vec<_>>().join(",")
+    })
+}
+
+/// Seconds a catalog script may run before it is killed: the item's "timeout", else 2 min for quick things, 10 min for slow scans, cleans and lists.
+fn timeout_secs(item: &serde_json::Value) -> u64 {
+    item["timeout"].as_u64().unwrap_or(if item["slow"] == true || item["kind"] == "clean" || item["kind"] == "list" { 600 } else { 120 })
+}
+
+/// Run PowerShell source (fed through stdin, so no quoting problems). After `timeout` seconds the whole process tree is killed and the result is a failure (code -1).
 /// `analysed` (hex of the newline-separated paths) becomes $AnalysedHex, `prev` (hex of the JSON saved when the item was applied) becomes $PrevHex:
 /// hex has no quote or syntax characters, so neither can change the script.
-fn powershell(script: &str, analysed: Option<&str>, prev: Option<&str>) -> Result<PsResult, String> {
+fn powershell(script: &str, analysed: Option<&str>, prev: Option<&str>, timeout: u64) -> Result<PsResult, String> {
     let mut child = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"])
         .creation_flags(NO_WINDOW)
@@ -42,9 +64,23 @@ fn powershell(script: &str, analysed: Option<&str>, prev: Option<&str>) -> Resul
     // $Drives = roots of every fixed disk (C:\, D:\...): scripts use it, never a hardcoded C:.
     let hex = analysed.map(|h| format!("$AnalysedHex='{h}'\n")).unwrap_or_default()
         + &prev.map(|h| format!("$PrevHex='{h}'\n")).unwrap_or_default();
-    let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {{ $_.DeviceID + '\' }})\n{hex}{PRELUDE}\n{script}\nexit $LASTEXITCODE\n");
+    let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@({d})\n{hex}{PRELUDE}\n{script}\nexit $LASTEXITCODE\n", d = drives());
     child.stdin.take().ok_or("no stdin")?.write_all(src.as_bytes()).map_err(|e| e.to_string())?;
+    let pid = child.id();
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let timed_out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = timed_out.clone();
+    std::thread::spawn(move || {
+        if finished.recv_timeout(std::time::Duration::from_secs(timeout)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(NO_WINDOW).output();
+        }
+    });
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let _ = done.send(());
+    if timed_out.load(std::sync::atomic::Ordering::SeqCst) {
+        return Ok(PsResult { code: -1, stdout: String::new(), stderr: format!("timeout after {timeout} s") });
+    }
     Ok(PsResult {
         code: out.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&out.stdout).trim().to_string(),
@@ -118,6 +154,7 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
     if !["detect", "apply", "undo"].contains(&action.as_str()) { return Err("bad action".into()); }
     let item = find_item(&item_id)?;
     let script = item[action.as_str()].as_str().ok_or("item has no such script")?;
+    let timeout = timeout_secs(item);
     let bin = item["bin"] == true;
     let pick = item["pick"].is_string();
     if rows.is_some() && !(pick && action != "detect") { return Err("bad rows".into()); }
@@ -133,7 +170,7 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
         Some(paths.join("\n").bytes().map(|b| format!("{b:02x}")).collect::<String>())
     } else { None };
     let prev = if action == "undo" { last_prev_hex(&item_id) } else { None };
-    let res = tauri::async_runtime::spawn_blocking(move || powershell(script, hex.as_deref(), prev.as_deref())).await.map_err(|e| e.to_string())??;
+    let res = tauri::async_runtime::spawn_blocking(move || powershell(script, hex.as_deref(), prev.as_deref(), timeout)).await.map_err(|e| e.to_string())??;
     // An apply may print {"prev": ...}: what it replaced. It goes to the journal with the next journal_append, never through the UI.
     if action == "apply" && res.code == 0 {
         if let Some(p) = serde_json::from_str::<serde_json::Value>(&res.stdout).ok().and_then(|v| v.get("prev").cloned()) {
@@ -311,6 +348,24 @@ mod tests {
         assert_eq!(journal_append("nope".into(), None, None, None, None).err().as_deref(), Some("unknown item: nope"));
         assert_eq!(journal_append("game-mode".into(), Some("rm".into()), None, None, None).err().as_deref(), Some("bad undo"));
         assert_eq!(journal_append("game-mode".into(), None, None, None, Some("x".into())).err().as_deref(), Some("bad action"));
+    }
+    #[test]
+    fn drives_are_fixed_disk_roots() {
+        let d = drives();
+        assert!(d.starts_with('\'') && d.contains(r":\'"), "{d}");
+    }
+    #[test]
+    fn timeouts() {
+        assert_eq!(timeout_secs(find_item("game-mode").unwrap()), 120);
+        assert_eq!(timeout_secs(find_item("temp-user").unwrap()), 600);
+        assert_eq!(timeout_secs(find_item("sfc").unwrap()), 3600);
+    }
+    #[test]
+    fn slow_script_is_killed() {
+        let r = powershell("Start-Sleep -Seconds 30", None, None, 2).unwrap();
+        assert_eq!(r.code, -1);
+        assert!(r.stderr.starts_with("timeout"));
+        assert_eq!(powershell("'ok'", None, None, 30).unwrap().stdout, "ok");
     }
     #[test]
     fn catalog_embedded() { assert!(find_item("game-mode").is_ok() && find_item("nope").is_err()); }

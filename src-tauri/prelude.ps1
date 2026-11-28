@@ -1,9 +1,45 @@
 # Shared PowerShell helpers, prepended by Rust to every catalog script (after $Drives). No here-strings: the script is fed through stdin.
 # C# part: cm.cs, passed in $env:CM_SRC and compiled only when a script calls Use-Cm.
-function Use-Cm { if (-not ('Cm' -as [type])) { Add-Type -TypeDefinition $env:CM_SRC } }
+# Compiling costs ~1 s per process, so the result is cached as a DLL in %LOCALAPPDATA%\Cleanamax\cache (named by the hash of the source, with the DLL's own SHA-256 next to it).
+# The DLL is loaded only if its SHA-256 matches; otherwise it is rebuilt, and if it cannot be written the source is compiled in memory as before.
+# The exe runs as admin, so when elevated a cache folder not owned by Administrators/SYSTEM (anyone could have planted a DLL there) is ignored; the folder we create ourselves is locked to them.
+function Use-Cm {
+  if ('Cm' -as [type]) { return }
+  try {
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $hex = { param([byte[]]$b) [BitConverter]::ToString($sha.ComputeHash($b)).Replace('-', '') }
+    $dir = "$env:LOCALAPPDATA\Cleanamax\cache"
+    $dll = "$dir\cm-$((& $hex ([Text.Encoding]::UTF8.GetBytes($env:CM_SRC))).Substring(0, 24)).dll"
+    $new = -not (Test-Path -LiteralPath $dir)
+    if ($new) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    if ($admin -and $new) { & icacls.exe $dir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null }
+    if ($admin -and (Get-Acl -LiteralPath $dir).Owner -notmatch '^(BUILTIN\Administrators|NT AUTHORITY\SYSTEM)$') { throw 'cache folder not trusted' }
+    $ok = (Test-Path -LiteralPath $dll) -and (Test-Path -LiteralPath "$dll.sha256") -and ((& $hex ([IO.File]::ReadAllBytes($dll))) -eq (Get-Content -LiteralPath "$dll.sha256" -Raw).Trim())
+    if (-not $ok) {
+      $tmp = "$dll.$PID.tmp"
+      Add-Type -TypeDefinition $env:CM_SRC -OutputAssembly $tmp -OutputType Library
+      Move-Item -LiteralPath $tmp -Destination $dll -Force
+      [IO.File]::WriteAllText("$dll.sha256", (& $hex ([IO.File]::ReadAllBytes($dll))))
+    }
+    Add-Type -LiteralPath $dll
+  } catch { if (-not ('Cm' -as [type])) { Add-Type -TypeDefinition $env:CM_SRC } } # no cache: compile in memory
+}
 
 # Rust passes lists as hex (no quote or syntax character can get into the script).
 function ConvertFrom-Hex([string]$Hex) { [Text.Encoding]::UTF8.GetString([byte[]]@($Hex -split '(..)' | Where-Object { $_ } | ForEach-Object { [Convert]::ToByte($_, 16) })) }
+
+# $null if $Path fits in the Recycle Bin of its drive, else why not. Trash never asks and would delete for good what does not fit.
+# shortcut: when the drive has no size set in Windows settings, 5 % of the drive is assumed; revisit if Windows changes its default.
+function Test-BinFits([string]$Path) {
+  $bb = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket'
+  $k = Get-ItemProperty -LiteralPath "$bb\Volume\$([Cm]::VolumeGuid([IO.Path]::GetPathRoot($Path)))" -ErrorAction SilentlyContinue
+  $g = Get-ItemProperty -LiteralPath $bb -ErrorAction SilentlyContinue
+  if ($k.NukeOnDelete -eq 1 -or ($null -eq $k.NukeOnDelete -and $g.NukeOnDelete -eq 1)) { return (T 'La corbeille est d\u00e9sactiv\u00e9e sur ce disque' 'The Recycle Bin is turned off on this drive') }
+  $limit = if ($k.MaxCapacity) { [int64]$k.MaxCapacity * 1MB } else { [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path)).TotalSize / 20 }
+  $size = if (Test-Path -LiteralPath $Path -PathType Leaf) { (Get-Item -LiteralPath $Path -Force).Length } else { [Cm]::Size($Path)[0] }
+  if ($size -gt $limit) { return (T 'Trop gros pour la corbeille' 'Too big for the Recycle Bin') }
+}
 
 # Send one file or folder to the Recycle Bin (never a permanent delete). Throws if it is still there afterwards.
 function Remove-ToBin([string]$Path) {
@@ -11,6 +47,8 @@ function Remove-ToBin([string]$Path) {
   $p = [IO.Path]::GetFullPath($Path)
   if (-not (Test-Path -LiteralPath $p)) { return }
   Use-Cm
+  $why = Test-BinFits $p
+  if ($why) { throw $why }
   $r = [Cm]::Trash($p)
   if (Test-Path -LiteralPath $p) { throw "not moved to the Recycle Bin (code $r)" }
 }
@@ -885,7 +923,7 @@ function Invoke-Tool([string]$Exe, [string[]]$A, [switch]$Utf16, [switch]$Strict
 # winget: the upgrades available, parsed with the column starts of the header line (works in any language).
 function Get-WingetRows {
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return $null }
-  $lines = @(winget upgrade --accept-source-agreements 2>&1 | Out-String -Stream | ForEach-Object { ($_ -split "`r")[-1] })
+  $lines = @(winget upgrade --accept-source-agreements --disable-interactivity 2>&1 | Out-String -Stream | ForEach-Object { ($_ -split "`r")[-1] })
   if (-not $lines.Count) { return @() }
   $dash = 0..($lines.Count - 1) | Where-Object { $lines[$_] -match '^-{5,}\s*$' } | Select-Object -First 1
   if ($null -eq $dash -or $dash -lt 1) { return @() }
@@ -907,7 +945,7 @@ function Update-WingetPicked {
   Write-Each (Invoke-Each (Get-PickedKeys) { param($k)
     $id, $src = $k -split "`t"
     if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$' -or ($src -and $src -notin 'winget', 'msstore')) { throw 'bad package id' }
-    $a = @('upgrade', '--id', $id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements'); if ($src) { $a += '--source', $src }
+    $a = @('upgrade', '--id', $id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'); if ($src) { $a += '--source', $src }
     Invoke-Row "winget $($a -join ' ')" { $o = & winget @a 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw ($o -split '[\r\n]+' | Where-Object { $_.Trim() } | Select-Object -Last 1) } }
   })
 }
@@ -994,10 +1032,10 @@ $Encoders = @(
   @{ n = 'libsvtav1'; av1 = $true; gpu = $false; a = '-crf', '32', '-preset', '6' },
   @{ n = 'libx265'; av1 = $false; gpu = $false; a = '-crf', '26', '-preset', 'medium' }
 )
-function Get-Encoder([string]$Ff, [bool]$Hevc) {
+function Get-Encoder([string]$Ff) {
   $have = (Invoke-Native $Ff @('-hide_banner', '-encoders')).out
   foreach ($e in $Encoders) {
-    if (($Hevc -and $e.av1) -or $have -notmatch "(?m)^\s*V\S*\s+$($e.n)\s") { continue }
+    if ($have -notmatch "(?m)^\s*V\S*\s+$($e.n)\s") { continue }
     $t = Invoke-Native $Ff (@('-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=1', '-c:v', $e.n) + $e.a + @('-frames:v', '30', '-f', 'null', '-'))
     if ($t.code -eq 0) { return $e }
   }
@@ -1010,7 +1048,7 @@ function Get-VideoInfo([string]$Fp, [string]$Path) {
 # Video list: > 300 MB, .mp4/.mkv, user folders + non-system drives, never inside project folders. Gain = a rough estimate from the codec (the real gain is checked at apply).
 function Get-VideoRows {
   $ff = Get-Tool 'ffmpeg'; $fp = Get-Tool 'ffprobe'
-  $enc = $null; if ($ff -and $fp) { $enc = Get-Encoder $ff (Get-Setting 'hevc-compatible') }
+  $enc = $null; if ($ff -and $fp) { $enc = Get-Encoder $ff }
   $files = Get-FileList (Get-UserRoots) 300MB ('.mp4', '.mkv') $ProjSkip | Where-Object { $_.Path -notlike '*.cleanamax.tmp.*' } | Sort-Object Bytes -Descending | Select-Object -First 60
   $rows = @(); $total = 0
   foreach ($f in $files) {
@@ -1087,7 +1125,7 @@ function Compress-Picked([string]$Kind) {
   if (-not $ff -or -not (Get-Tool 'ffprobe')) { [Console]::Error.WriteLine('ffmpeg is missing'); exit 1 }
   $keys = @(Get-PickedKeys); $script:Freed = 0; $script:Idx = 0
   $enc = $null
-  if ($Kind -eq 'video') { $enc = Get-Encoder $ff (Get-Setting 'hevc-compatible'); if (-not $enc) { [Console]::Error.WriteLine('no usable encoder'); exit 1 } }
+  if ($Kind -eq 'video') { $enc = Get-Encoder $ff; if (-not $enc) { [Console]::Error.WriteLine('no usable encoder'); exit 1 } }
   try {
     $r = Invoke-Each $keys { param($k)
       $script:Idx++

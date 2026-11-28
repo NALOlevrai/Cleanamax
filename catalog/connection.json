@@ -37,7 +37,8 @@
       "irreversible": {
         "fr": "Réparer le réseau ne s'annule pas (il remet winsock et IP à zéro, un redémarrage est nécessaire).",
         "en": "Repairing the network cannot be undone (it resets winsock and IP, a restart is needed)."
-      }
+      },
+      "timeout": 300
     },
     {
       "id": "dns-benchmark",
@@ -55,7 +56,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "Write-DnsBench"
+      "detect": "Write-DnsBench",
+      "slow": true
     },
     {
       "id": "doh-check",
@@ -111,7 +113,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "apply": "Invoke-SpeedTest"
+      "apply": "Invoke-SpeedTest",
+      "timeout": 300
     },
     {
       "id": "nic-power-saving",

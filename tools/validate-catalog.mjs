@@ -7,7 +7,8 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const KINDS = ['toggle', 'clean', 'check', 'action', 'info', 'list'];
 const RISKS = ['safe', 'check', 'project'];
 const BOOLS = ['recommended', 'reboot', 'default'];
-const OPTIONAL_BOOLS = ['bin', 'freed', 'internal']; // bin: apply sends to the Recycle Bin (no "permanent" warning); freed: apply prints {bytes} for the Home counter; internal: never shown (called by the app itself)
+const OPTIONAL_BOOLS = ['bin', 'freed', 'internal', 'slow']; // bin: apply sends to the Recycle Bin (no "permanent" warning); freed: apply prints {bytes} for the Home counter; internal: never shown (called by the app itself)
+const OPTIONAL_NUMS = ['timeout']; // seconds Rust lets a script run before killing it (default 120; 600 for slow, clean and list items)
 const SCRIPTS = ['detect', 'apply', 'undo'];
 const errors = [];
 const err = (where, msg) => errors.push(`${where}: ${msg}`);
@@ -42,6 +43,7 @@ for (const f of files) {
     if (!(i.group in (m.groups ?? {}))) err(w, `group "${i.group}" is not declared in this module's "groups"`);
     for (const b of BOOLS) if (typeof i[b] !== 'boolean') err(w, `"${b}" must be true or false`);
     for (const b of OPTIONAL_BOOLS) if (b in i && typeof i[b] !== 'boolean') err(w, `"${b}" must be true or false`);
+    for (const n of OPTIONAL_NUMS) if (n in i && !(Number.isInteger(i[n]) && i[n] > 0)) err(w, `"${n}" must be a positive whole number`);
     for (const s of SCRIPTS) if (s in i && (typeof i[s] !== 'string' || !i[s].trim())) err(w, `"${s}" must be a non-empty PowerShell string (or removed)`);
     if (i.kind === 'list' && !i.detect) err(w, 'a list needs "detect" returning {"rows":[{"path","bytes"}]}');
     if (i.kind === 'list' && i.apply && !i.pick) err(w, 'a list without "pick" is read-only: remove "apply"');

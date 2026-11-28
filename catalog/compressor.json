@@ -18,26 +18,6 @@
   },
   "items": [
     {
-      "id": "hevc-compatible",
-      "title": {
-        "fr": "HEVC « compatible partout »",
-        "en": "HEVC \"plays everywhere\""
-      },
-      "desc": {
-        "fr": "Force HEVC au lieu d'AV1 : un peu plus lourd, lisible sur presque tous les appareils",
-        "en": "Forces HEVC instead of AV1: slightly bigger, plays on almost every device"
-      },
-      "kind": "toggle",
-      "group": "optional",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false,
-      "detect": "Write-Setting 'hevc-compatible'",
-      "apply": "Set-Setting 'hevc-compatible' $true",
-      "undo": "Set-Setting 'hevc-compatible' $false"
-    },
-    {
       "id": "shutdown-when-done",
       "title": {
         "fr": "Éteindre le PC quand c'est fini",
@@ -92,7 +72,8 @@
       "reboot": false,
       "default": false,
       "detect": "Write-FfmpegState",
-      "apply": "Install-Ffmpeg"
+      "apply": "Install-Ffmpeg",
+      "timeout": 600
     },
     {
       "id": "audio-flac",
@@ -114,7 +95,9 @@
       "bin": true,
       "freed": true,
       "detect": "Get-WavRows",
-      "apply": "Compress-Picked 'audio'"
+      "apply": "Compress-Picked 'audio'",
+      "slow": true,
+      "timeout": 7200
     },
     {
       "id": "video-compress",
@@ -136,7 +119,9 @@
       "bin": true,
       "freed": true,
       "detect": "Get-VideoRows",
-      "apply": "Compress-Picked 'video'"
+      "apply": "Compress-Picked 'video'",
+      "slow": true,
+      "timeout": 21600
     }
   ]
 }

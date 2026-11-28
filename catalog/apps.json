@@ -127,7 +127,8 @@
       "irreversible": {
         "fr": "Pas d'annulation dans Cleanamax (le programme se réinstalle depuis son installateur) : {names}.",
         "en": "No undo in Cleanamax (reinstall from its installer): {names}."
-      }
+      },
+      "timeout": 1800
     },
     {
       "id": "uninstall-leftovers",

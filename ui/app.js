@@ -23,6 +23,7 @@ const st = {
   scanned: {},  // module id -> true after "Analyser"
   busy: false, reboot: false,
   progress: null, // {title, start, done, total, key, detail} of the item being analysed / applied
+  slow: new Set(), // ids of "slow" items still being analysed (their row says "analyse…")
   journal: [],  // entries of the Journal screen
 };
 
@@ -56,20 +57,29 @@ async function tickBar() {
   renderBar();
 }
 
+// Detects are independent, so POOL of them run at once; items flagged "slow" in the catalog go last and show "analyse…" until they land.
+const POOL = 5;
 async function scan(mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]]) {
   st.busy = true; render();
   const tick = setInterval(tickBar, 1000);
-  const total = mods.reduce((n, m) => n + m.items.filter((i) => i.detect && !soon(i)).length, 0);
-  let done = 0;
-  for (const m of mods) {
-    for (const i of m.items) if (i.detect && !soon(i)) {
-      st.progress = { title: L(i.title), start: Date.now(), done: done++, total, key: 'scanning' }; renderBar();
-      await detect(i);
-    }
-    st.scanned[m.id] = true;
-  }
-  clearInterval(tick); st.progress = null;
-  st.busy = false; render();
+  try {
+    const todo = mods.flatMap((m) => m.items.filter((i) => i.detect && !soon(i))).sort((a, b) => !!a.slow - !!b.slow); // stable: fast first
+    todo.forEach((i) => { if (i.slow) st.slow.add(i.id); });
+    st.progress = { title: '', start: Date.now(), done: 0, total: todo.length, key: 'scanning' };
+    let next = 0;
+    const worker = async () => {
+      while (next < todo.length) {
+        const i = todo[next++];
+        st.progress.title = L(i.title);
+        await detect(i);
+        st.slow.delete(i.id); st.progress.done++;
+        render();
+      }
+    };
+    await Promise.all(Array.from({ length: POOL }, worker));
+    mods.forEach((m) => { st.scanned[m.id] = true; });
+  } catch (e) { toast(t('errorMsg', { msg: String(e?.message ?? e) })); }
+  finally { clearInterval(tick); st.progress = null; st.slow.clear(); st.busy = false; render(); }
 }
 
 // What "Appliquer" would do: only analysed modules, only what differs from the detected state.
@@ -100,7 +110,8 @@ async function execute(list, restorePoint = false) {
   st.busy = true; render();
   const done = [], sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
   const tick = setInterval(tickBar, 1000);
-  let rpNote = '';
+  let rpNote = '', crash = null;
+  try { // whatever happens, the bar resets and the user gets a toast
   if (restorePoint) { // Windows allows one per 24 h: the script says when it skipped
     const rp = st.items['restore-point'];
     st.progress = { title: L(rp.title), start: Date.now(), done: 0, total: list.length, key: 'applying' }; renderBar();
@@ -110,7 +121,10 @@ async function execute(list, restorePoint = false) {
   for (const { i, field, rows } of list) {
     st.progress = { title: L(i.title), start: Date.now(), done: done.length, total: list.length, key: 'applying' }; renderBar();
     const r = await backend.run(i, field, rows).catch((e) => ({ code: -1, stderr: String(e) }));
-    if (r.code !== 0) { toast(/scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : t('failed', { name: L(i.title) })); break; }
+    if (r.code !== 0) {
+      const why = String(r.stderr ?? '').trim().split(/\r?\n/).pop().slice(0, 200);
+      toast(/scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : t('failed', { name: L(i.title) }) + (why ? ` (${why})` : '')); break;
+    }
     let o = {};
     try {
       o = JSON.parse(r.stdout);
@@ -127,7 +141,8 @@ async function execute(list, restorePoint = false) {
     if (i.detect) await detect(i);
     if (i.then) await detect(st.items[i.then]); // e.g. the uninstaller: its leftovers appear as a new list
   }
-  st.busy = false; render();
+  } catch (e) { crash = e; } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
+  if (crash) return toast(t('errorMsg', { msg: String(crash?.message ?? crash) }));
   const rpHtml = rpNote ? `<div>${esc(rpNote)}</div>` : '';
   if (done.length) {
     // A pick row switched back on is undone by switching it off again, not by the toast (the row numbers move after a new analysis).
@@ -147,14 +162,15 @@ async function undo(done) {
   st.busy = true; render();
   const tick = setInterval(tickBar, 1000);
   let n = 0;
-  for (const { i, field } of [...done].reverse()) {
-    st.progress = { title: L(i.title), start: Date.now(), done: n++, total: done.length, key: 'applying' }; renderBar();
-    const r = await backend.run(i, opposite(field)).catch(() => ({ code: -1 }));
-    if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo'); // the Journal screen then stops offering this undo
-    if (i.detect) await detect(i);
-  }
-  clearInterval(tick); st.progress = null;
-  st.busy = false; render(); toast(t('undone'));
+  try {
+    for (const { i, field } of [...done].reverse()) {
+      st.progress = { title: L(i.title), start: Date.now(), done: n++, total: done.length, key: 'applying' }; renderBar();
+      const r = await backend.run(i, opposite(field)).catch(() => ({ code: -1 }));
+      if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo'); // the Journal screen then stops offering this undo
+      if (i.detect) await detect(i);
+    }
+  } catch (e) { toast(t('errorMsg', { msg: String(e?.message ?? e) })); return; } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
+  toast(t('undone'));
 }
 
 const rowLabels = (i, rows) => rows.map((n) => st.res[i.id].rows[n].label).join(', ');
@@ -197,6 +213,7 @@ const driveLine = (d) => `${d.letter} ${d.label || ''} · ${fmt(d.free)} / ${fmt
 const diskWidget = () => drives().map((d) => `<div class="disk"><div><span>${esc(d.letter)} ${esc(d.label || '')}${d.type ? ` · ${d.type}` : ''}</span><span>${fmt(d.free)}</span></div><div class="meter"><i style="width:${d.total ? Math.round(100 - (d.free / d.total) * 100) : 0}%"></i></div></div>`).join('');
 
 function value(i) {
+  if (st.slow.has(i.id)) return `<span class="val">${t('analysingRow')}</span>`;
   const r = st.res[i.id];
   if (!r) return '';
   if (r.drives) return `<div class="drives">${r.drives.map((d) => `<div>${esc(driveLine(d))}</div>`).join('')}</div>`;
@@ -289,11 +306,13 @@ async function undoEntry(n) {
   const e = st.journal[n], i = st.items[e?.itemId];
   if (!i?.[e.undo] || st.busy) return;
   st.busy = true; render();
-  const r = await backend.run(i, e.undo).catch(() => ({ code: -1 }));
-  if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo');
-  st.journal = await backend.journalRead().catch(() => st.journal);
-  if (r.code === 0 && st.res[i.id] && i.detect) await detect(i); // keep the shown state true
-  st.busy = false; render();
+  let r = { code: -1 };
+  try {
+    r = await backend.run(i, e.undo).catch(() => ({ code: -1 }));
+    if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo');
+    st.journal = await backend.journalRead().catch(() => st.journal);
+    if (r.code === 0 && st.res[i.id] && i.detect) await detect(i); // keep the shown state true
+  } catch { r = { code: -1 }; } finally { st.busy = false; render(); }
   toast(r.code === 0 ? t('undone') : t('failed', { name: L(i.title) }));
 }
 
@@ -306,8 +325,8 @@ async function readToggles() { // detect only the switches not read yet (not a w
   st.busy = true; render();
   const tick = setInterval(tickBar, 1000);
   let n = 0;
-  for (const i of todo) { st.progress = { title: L(i.title), start: Date.now(), done: n++, total: todo.length, key: 'scanning' }; renderBar(); await detect(i); }
-  clearInterval(tick); st.progress = null; st.busy = false; render();
+  try { for (const i of todo) { st.progress = { title: L(i.title), start: Date.now(), done: n++, total: todo.length, key: 'scanning' }; renderBar(); await detect(i); } }
+  finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
 }
 
 async function exportProfile() {
