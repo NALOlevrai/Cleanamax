@@ -41,19 +41,19 @@ function Write-Rows($Rows) {
   @{ rows = $Rows; bytes = [int64]$sum; count = $Rows.Count } | ConvertTo-Json -Compress -Depth 4
 }
 
-# User temp: only files not written for 7 days. Top-level folders of running apps (name = a process name) and %TEMP%\claude
-# are left alone. $Delete = $false: detect {bytes,count,skipped}; $true: apply {moved,ignored,failed}. Same walk, same numbers.
+# User temp: a top-level file goes if not written for 24 h; a top-level folder goes whole only if nothing inside was written for 24 h
+# (apps using temp live stay intact). Folders named like a running process are also kept. $Delete = $false: detect
+# {bytes,count,skipped}; $true: apply {moved,ignored,failed}. Same walk, same numbers.
 function Invoke-TempClean([bool]$Delete) {
   Use-Cm
   $running = @(Get-Process | ForEach-Object { $_.Name.ToLower() })
-  $always = @('claude'); $skip = @(); $skipped = @()
+  $skip = @(); $skipped = @()
   foreach ($d in Get-ChildItem -LiteralPath $env:TEMP -Directory -Force -ErrorAction SilentlyContinue) {
     $key = ($d.Name -replace '\s', '').ToLower()
-    if ($always -contains $key) { $skip += $d.Name }
-    elseif ($key.Length -ge 4 -and @($running | Where-Object { $_.StartsWith($key) })) { $skip += $d.Name; $skipped += $d.Name }
+    if ($key.Length -ge 4 -and @($running | Where-Object { $_.StartsWith($key) })) { $skip += $d.Name; $skipped += $d.Name }
   }
   $failed = New-Object 'System.Collections.Generic.List[string]'
-  $t = [Cm]::Old($env:TEMP, (Get-Date).AddDays(-7), [string[]]$skip, $Delete, $failed)
+  $t = [Cm]::Old($env:TEMP, (Get-Date).AddHours(-24), [string[]]$skip, $Delete, $failed)
   if ($Delete) { @{ moved = $t[1]; ignored = $t[2]; failed = @($failed | ForEach-Object { @{ path = $_; reason = 'in use' } }) } | ConvertTo-Json -Compress -Depth 3 }
   else { @{ bytes = $t[0]; count = $t[1]; skipped = $skipped } | ConvertTo-Json -Compress }
 }

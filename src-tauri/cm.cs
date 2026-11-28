@@ -24,31 +24,50 @@ public static class Cm {
         try { foreach (var s in d.EnumerateDirectories()) if (!Link(s)) Sum(s, t); } catch { }
     }
 
-    // Files under dir last written before cutoff: {bytes, files, failed}. With del, deletes them (failures counted, paths
-    // listed in `failed`, max 50) and then the folders that are empty and also older than cutoff.
-    // Top-level folders named in skip are left alone. Same walk for both modes, so detect = apply.
+    // One rule for a temp folder, {bytes, files, failed}: a top-level file goes if not written since cutoff; a top-level
+    // folder is a unit, kept whole if anything inside it (any depth) was written since cutoff, removed whole otherwise.
+    // With del it deletes (a locked file counts in `failed`, paths listed, max 50). Top-level folders named in skip are kept.
+    // Same walk for detect and apply, so the sizes match.
     public static long[] Old(string dir, DateTime cutoff, string[] skip, bool del, List<string> failed) {
         var t = new long[3];
-        OldDir(new DirectoryInfo(dir), cutoff, new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase), del, failed, t, true);
-        return t;
-    }
-    static void OldDir(DirectoryInfo d, DateTime cutoff, HashSet<string> skip, bool del, List<string> failed, long[] t, bool top) {
+        var keep = new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase);
+        var root = new DirectoryInfo(dir);
         try {
-            foreach (var f in d.EnumerateFiles()) {
-                try {
-                    if (f.LastWriteTime >= cutoff) continue;
-                    long len = f.Length;
-                    if (del) { f.Attributes = FileAttributes.Normal; f.Delete(); }
-                    t[0] += len; t[1]++;
-                } catch { t[2]++; if (failed.Count < 50) failed.Add(f.FullName); }
-            }
+            foreach (var f in root.EnumerateFiles()) if (f.LastWriteTime < cutoff) Take(f, del, failed, t);
         } catch { }
         try {
+            foreach (var s in root.EnumerateDirectories()) {
+                if (Link(s) || keep.Contains(s.Name) || Recent(s, cutoff)) continue;
+                TakeDir(s, del, failed, t);
+                if (del) { try { s.Delete(false); } catch { } }
+            }
+        } catch { }
+        return t;
+    }
+    // True as soon as the folder or anything under it was written since cutoff. Unreadable counts as recent: not provably idle.
+    public static bool Recent(DirectoryInfo d, DateTime cutoff) {
+        try {
+            if (d.LastWriteTime >= cutoff) return true;
+            foreach (var f in d.EnumerateFiles()) if (f.LastWriteTime >= cutoff) return true;
+            foreach (var s in d.EnumerateDirectories()) if (!Link(s) && Recent(s, cutoff)) return true;
+        } catch { return true; }
+        return false;
+    }
+    public static bool Recent(string dir, DateTime cutoff) { return Recent(new DirectoryInfo(dir), cutoff); }
+    static void Take(FileInfo f, bool del, List<string> failed, long[] t) {
+        try {
+            long len = f.Length;
+            if (del) { f.Attributes = FileAttributes.Normal; f.Delete(); }
+            t[0] += len; t[1]++;
+        } catch { t[2]++; if (failed.Count < 50) failed.Add(f.FullName); }
+    }
+    static void TakeDir(DirectoryInfo d, bool del, List<string> failed, long[] t) {
+        try { foreach (var f in d.EnumerateFiles()) Take(f, del, failed, t); } catch { }
+        try {
             foreach (var s in d.EnumerateDirectories()) {
-                if (Link(s) || (top && skip.Contains(s.Name))) continue;
-                bool old = s.LastWriteTime < cutoff; // read before deleting inside it, which touches the date
-                OldDir(s, cutoff, skip, del, failed, t, false);
-                if (del && old) { try { s.Delete(false); } catch { } } // only succeeds when empty
+                if (Link(s)) continue;
+                TakeDir(s, del, failed, t);
+                if (del) { try { s.Delete(false); } catch { } }
             }
         } catch { }
     }

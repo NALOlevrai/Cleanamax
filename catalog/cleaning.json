@@ -28,8 +28,8 @@
         "en": "User temporary files"
       },
       "desc": {
-        "fr": "Fichiers de plus de 7 jours ; les dossiers d'applis ouvertes sont sautés",
-        "en": "Files older than 7 days; folders of running apps are skipped"
+        "fr": "Fichiers et dossiers sans activité depuis 24 h ; les dossiers encore utilisés sont gardés",
+        "en": "Files and folders with no activity for 24 h; folders still in use are kept"
       },
       "kind": "clean",
       "group": "safe",
