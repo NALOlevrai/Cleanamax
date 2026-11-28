@@ -97,6 +97,7 @@
       "detect": "Get-WavRows",
       "apply": "Compress-Picked 'audio'",
       "slow": true,
+      "stop": true,
       "timeout": 7200
     },
     {
@@ -121,6 +122,7 @@
       "detect": "Get-VideoRows",
       "apply": "Compress-Picked 'video'",
       "slow": true,
+      "stop": true,
       "timeout": 21600
     }
   ]

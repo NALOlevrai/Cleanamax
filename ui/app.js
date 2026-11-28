@@ -22,7 +22,8 @@ const st = {
   rows: {},     // pick-list item id -> per-row checked / switched on
   scanned: {},  // module id -> true after "Analyser"
   busy: false, reboot: false,
-  progress: null, // {title, start, done, total, key, detail} of the item being analysed / applied
+  progress: null, // {title, start, done, total, key, ids, detail, pct, stoppable, stopping} of what is being analysed / applied
+  error: null,  // the last failure, shown until closed (the Journal keeps them all)
   slow: new Set(), // ids of "slow" items still being analysed (their row says "analyse…")
   journal: [],  // entries of the Journal screen
   map: {},      // "drill" item id -> {hist: [drives, map of a drive, map of a folder...], busy, target}
@@ -51,36 +52,63 @@ async function detect(i) {
   if (i.pick) st.rows[i.id] = (st.res[i.id].rows ?? []).map((r) => (i.pick === 'switch' ? !!r.state : !!r.checked));
 }
 
-// Once a second: elapsed seconds, and what a long apply (video compression...) says it is doing. The scripts run in Rust, the UI stays free.
+// Once a second: elapsed time, and what a long apply (video compression...) says it is doing. The scripts run in Rust, the UI stays free.
 async function tickBar() {
-  if (st.progress?.key === 'applying') {
-    try { const raw = await backend.progress(); st.progress.detail = raw ? JSON.parse(raw) : null; } catch { /* no detail */ }
+  const p = st.progress;
+  if (p?.stoppable) { // only these write progress details
+    try { const raw = await backend.progress(); if (raw) p.detail = JSON.parse(raw); } catch { /* keep the last one */ }
   }
   renderBar();
 }
 
+// What a failed script said, in plain words. The raw text stays in the Journal ("technical detail").
+const WHY = [
+  [/already running/, 'errBusy'], [/temp file in use/, 'errTmpBusy'], [/^timeout/, 'errTimeout'], [/scan first/, 'errScanFirst'],
+  [/needs administrator/, 'errAdmin'], [/ffmpeg is missing/, 'errNoFfmpeg'], [/no usable encoder/, 'errNoEncoder'],
+  [/not smaller/, 'errSmall'], [/does not last|no stream to play/, 'errCheck'], [/ffmpeg failed|cannot read the duration/, 'errFfmpeg'],
+  [/Recycle Bin/i, 'errBin'], [/being used|used by another|in use|utilisé par un autre/i, 'errInUse'], [/denied|refusé/i, 'errDenied'], [/already exists/, 'errExists'],
+];
+const why = (raw) => t(WHY.find(([re]) => re.test(raw))?.[1] ?? 'errOther');
+
+// A failure stays on screen until closed, and goes to the Journal when it is about an item.
+async function fail(i, raw, field, plain = why(raw)) {
+  st.error = i ? `${t('failed', { name: L(i.title) })}. ${plain}` : plain;
+  if (i) {
+    await backend.journal(i.id, null, null, null, field === 'undo' ? 'undo' : 'apply', raw || '?').catch(() => {});
+    if (st.cur === 'journal') st.journal = await backend.journalRead().catch(() => st.journal);
+  }
+  render();
+}
+
+// One job at a time: a second one would reset the bar of the first and let a third start.
+const busyNow = () => { if (st.busy) toast(t('busyWait', { name: st.progress?.title ?? '' })); return st.busy; };
+
+// The progress of one running item: the bar, the sidebar marker and the Home line all read it.
+const running = (i, key, done, total) => ({ title: L(i.title), start: Date.now(), done, total, key, ids: new Set([i.id]), stoppable: key === 'applying' && !!i.stop });
+
 // Detects are independent, so POOL of them run at once; items flagged "slow" in the catalog go last and show "analyse…" until they land.
 const POOL = 5;
 async function scan(mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]]) {
+  if (busyNow()) return;
   st.busy = true; render();
   const tick = setInterval(tickBar, 1000);
   try {
     const todo = mods.flatMap((m) => m.items.filter((i) => i.detect && !soon(i))).sort((a, b) => !!a.slow - !!b.slow); // stable: fast first
     todo.forEach((i) => { if (i.slow) st.slow.add(i.id); });
-    st.progress = { title: '', start: Date.now(), done: 0, total: todo.length, key: 'scanning' };
+    st.progress = { title: '', start: Date.now(), done: 0, total: todo.length, key: 'scanning', ids: new Set() };
     let next = 0;
     const worker = async () => {
       while (next < todo.length) {
         const i = todo[next++];
-        st.progress.title = L(i.title);
+        st.progress.title = L(i.title); st.progress.ids.add(i.id); renderBar();
         await detect(i);
-        st.slow.delete(i.id); st.progress.done++;
+        st.slow.delete(i.id); st.progress.ids.delete(i.id); st.progress.done++;
         render();
       }
     };
     await Promise.all(Array.from({ length: POOL }, worker));
     mods.forEach((m) => { st.scanned[m.id] = true; });
-  } catch (e) { toast(t('errorMsg', { msg: String(e?.message ?? e) })); }
+  } catch (e) { fail(null, String(e?.message ?? e)); }
   finally { clearInterval(tick); st.progress = null; st.slow.clear(); st.busy = false; render(); }
 }
 
@@ -109,23 +137,26 @@ function pending() {
 }
 
 async function execute(list, restorePoint = false) {
-  st.busy = true; render();
+  if (busyNow()) return;
+  st.busy = true; st.error = null; render();
   const done = [], sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
   const tick = setInterval(tickBar, 1000);
-  let rpNote = '', crash = null;
-  try { // whatever happens, the bar resets and the user gets a toast
+  let rpNote = '', crash = null, stopped = false, now = null;
+  try { // whatever happens, the bar resets and the user gets a message
   if (restorePoint) { // Windows allows one per 24 h: the script says when it skipped
     const rp = st.items['restore-point'];
-    st.progress = { title: L(rp.title), start: Date.now(), done: 0, total: list.length, key: 'applying' }; renderBar();
+    st.progress = running(rp, 'applying', 0, list.length); render();
     const r = await backend.run(rp, 'apply').catch((e) => ({ code: -1, stderr: String(e) }));
     try { rpNote = r.code === 0 ? JSON.parse(r.stdout).note ?? '' : t('restorePointFailed'); } catch { rpNote = ''; }
   }
   for (const { i, field, rows } of list) {
-    st.progress = { title: L(i.title), start: Date.now(), done: done.length, total: list.length, key: 'applying' }; renderBar();
+    now = { i, field };
+    st.progress = running(i, 'applying', done.length, list.length); render();
     const r = await backend.run(i, field, rows).catch((e) => ({ code: -1, stderr: String(e) }));
+    stopped = !!st.progress.stopping;
     if (r.code !== 0) {
-      const why = String(r.stderr ?? '').trim().split(/\r?\n/).pop().slice(0, 200);
-      toast(/scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : t('failed', { name: L(i.title) }) + (why ? ` (${why})` : '')); break;
+      await fail(i, String(r.stderr ?? '').trim(), field, /scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : undefined);
+      break;
     }
     let o = {};
     try {
@@ -133,46 +164,50 @@ async function execute(list, restorePoint = false) {
       if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] });
       if (o.note) st.res[i.id] = { ...st.res[i.id], note: o.note }; // actions (speed test, sfc...) show their result under the row
     } catch { /* toggles print nothing */ }
-    // Journal entry: how to revert this change later, and what the Journal screen shows.
-    await backend.journal(i.id, i[opposite(field)] ? opposite(field) : null, rows?.length ?? o.moved ?? null, o.bytes > 0 ? Math.round(o.bytes) : null, field);
+    stopped ||= !!o.stopped;
+    // Journal entry: how to revert this change later, and what the Journal screen shows. A run that did nothing gets none.
+    if (!(o.moved === 0 && (o.stopped || o.failed?.length))) await backend.journal(i.id, i[opposite(field)] ? opposite(field) : null, o.moved ?? rows?.length ?? null, o.bytes > 0 ? Math.round(o.bytes) : null, field);
+    if (o.failed?.length) await fail(i, o.failed.map((f) => `${f.path}: ${f.reason ?? ''}`).join('\n'), field, `${t('errSome', { n: o.failed.length })} ${why(o.failed[0].reason ?? '')}`);
     done.push({ i, field });
     if (i.reboot) st.reboot = true;
+    if (stopped) break;
   }
-  clearInterval(tick); st.progress = null;
-  for (const { i } of done) {
-    if (i.detect) await detect(i);
-    if (i.then) await detect(st.items[i.then]); // e.g. the uninstaller: its leftovers appear as a new list
-  }
+  // Read the new state back (the video list takes a while: show it). "then": e.g. the uninstaller's leftovers appear as a new list.
+  const again = done.flatMap(({ i }) => [i, st.items[i.then]]).filter((x) => x?.detect);
+  for (const [n, i] of again.entries()) { st.progress = running(i, 'scanning', n, again.length); render(); await detect(i); }
   } catch (e) { crash = e; } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
-  if (crash) return toast(t('errorMsg', { msg: String(crash?.message ?? crash) }));
+  if (crash) return fail(now?.i, String(crash?.message ?? crash), now?.field);
   const rpHtml = rpNote ? `<div>${esc(rpNote)}</div>` : '';
   if (done.length) {
     // A pick row switched back on is undone by switching it off again, not by the toast (the row numbers move after a new analysis).
     const undoable = done.filter(({ i, field }) => i[opposite(field)] && !(i.pick && field === 'undo'));
+    const prefix = stopped ? `${t('stoppedMsg')} ` : '';
     if (sums.length) {
       const failed = sums.flatMap((s) => s.failed);
       const key = sums.every((s) => s.i.bin) ? 'movedBin' : 'cleaned';
-      const rows = failed.map((f) => `<div>${esc(f.path)} <em>${esc(f.reason ?? '')}</em></div>`).join('');
+      const rows = failed.map((f) => `<div>${esc(f.path)} <em>${esc(why(f.reason ?? ''))}</em></div>`).join('');
       const freed = sums.reduce((n, s) => n + (s.bytes ?? 0), 0);
-      toast(t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0) }) + (freed > 0 ? ` · ${t('freedNow', { size: fmt(freed) })}` : ''), undoable.length ? () => undo(undoable) : null,
+      toast(prefix + t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0) }) + (freed > 0 ? ` · ${t('freedNow', { size: fmt(freed) })}` : ''), undoable.length ? () => undo(undoable) : null,
         (failed.length ? `<details class="paths"><summary>${t('showFailed')}</summary>${rows}</details>` : '') + rpHtml);
-    } else toast(t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null, rpHtml);
+    } else toast(prefix + t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null, rpHtml);
   }
 }
 
 async function undo(done) {
+  if (busyNow()) return;
   st.busy = true; render();
   const tick = setInterval(tickBar, 1000);
-  let n = 0;
+  let n = 0, bad = false;
   try {
     for (const { i, field } of [...done].reverse()) {
-      st.progress = { title: L(i.title), start: Date.now(), done: n++, total: done.length, key: 'applying' }; renderBar();
-      const r = await backend.run(i, opposite(field)).catch(() => ({ code: -1 }));
+      st.progress = running(i, 'applying', n++, done.length); render();
+      const r = await backend.run(i, opposite(field)).catch((e) => ({ code: -1, stderr: String(e) }));
       if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo'); // the Journal screen then stops offering this undo
+      else { bad = true; await fail(i, String(r.stderr ?? '').trim(), 'undo'); }
       if (i.detect) await detect(i);
     }
-  } catch (e) { toast(t('errorMsg', { msg: String(e?.message ?? e) })); return; } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
-  toast(t('undone'));
+  } catch (e) { bad = true; fail(null, String(e?.message ?? e)); } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
+  if (!bad) toast(t('undone'));
 }
 
 const rowLabels = (i, rows) => rows.map((n) => st.res[i.id].rows[n].label).join(', ');
@@ -305,13 +340,14 @@ async function drill(id, l, n) {
   m.busy = true; m.target = m.hist[l]?.rows?.[n]?.path ?? ''; render();
   const t0 = Date.now();
   try {
+    renderBar();
     const r = await backend.run(i, 'detect', [l, n]);
     if (st.map[id] !== m) return; // a new analysis replaced the map meanwhile
     if (r.code !== 0) throw new Error(String(r.stderr ?? '').trim().split(/\r?\n/).pop() || 'failed');
     const res = JSON.parse(r.stdout);
     m.hist = [...m.hist.slice(0, l + 1), res];
     toast(t('mapDone', { path: res.root, s: Math.round((Date.now() - t0) / 1000) }));
-  } catch (e) { toast(t('errorMsg', { msg: String(e?.message ?? e) })); } finally { if (st.map[id] === m) { m.busy = false; render(); } }
+  } catch (e) { fail(null, String(e?.message ?? e)); } finally { if (st.map[id] === m) { m.busy = false; render(); } }
 }
 
 // Read-only list items: one row per {path, bytes}, with an "Ouvrir" button.
@@ -338,7 +374,7 @@ function row(i) {
   const lead = i.kind === 'clean' ? `<input type="checkbox" data-toggle="${i.id}" aria-label="${name}"${st.sel[i.id] ? ' checked' : ''}${off}>` : '';
   const end = {
     toggle: `<button class="switch" role="switch" aria-checked="${!!st.sel[i.id]}" aria-label="${name}" data-toggle="${i.id}"${off}></button>`,
-    action: `<button class="btn" data-run="${i.id}"${off}>${t('run')}</button>`,
+    action: `<button class="btn" data-run="${i.id}"${off || (st.busy && !i.url ? ' disabled' : '')}>${t('run')}</button>`,
   }[i.kind] ?? value(i);
   const badges = (i.recommended ? `<span class="badge">${t('recommended')}</span>` : '')
     + (i.reboot ? `<span class="badge reboot">${t('reboot')}</span>` : '')
@@ -374,14 +410,15 @@ const footer = () => `<div class="foot"><button class="nav small${st.cur === 'jo
 // Journal: newest first. "Annuler" only on the newest entry of an item that can be reverted (an older one would restore stale values).
 function journalRows() {
   const newest = {};
-  st.journal.forEach((e, n) => { newest[e.itemId] = n; });
+  st.journal.forEach((e, n) => { if (!e.error) newest[e.itemId] = n; });
   const rows = st.journal.map((e, n) => {
     const i = st.items[e.itemId];
+    if (e.error) return `<div class="row"><div class="txt"><div class="title">${esc(i ? L(i.title) : e.itemId)}<span class="badge reboot">${t('journalError')}</span></div><div class="desc">${esc(new Date(e.time * 1000).toLocaleString(lang))} · ${esc(why(e.error))}</div><details class="paths raw"><summary>${t('errDetail')}</summary><div>${esc(e.error)}</div></details></div></div>`;
     const can = e.undo && e.action !== 'undo' && newest[e.itemId] === n && i?.[e.undo];
     const when = new Date(e.time * 1000).toLocaleString(lang);
     const parts = [when, e.rows != null ? t('journalRows', { n: e.rows }) : '', e.bytes ? t('freedNow', { size: fmt(e.bytes) }) : ''].filter(Boolean).join(' · ');
     const badge = e.action === 'undo' ? `<span class="badge">${t('journalUndone')}</span>` : '';
-    return `<div class="row"><div class="txt"><div class="title">${esc(i ? L(i.title) : e.itemId)}${badge}</div><div class="desc">${esc(parts)}</div></div>${can ? `<button class="btn" data-undo="${n}">${t('undo')}</button>` : `<span class="val">${t('journalNoUndo')}</span>`}</div>`;
+    return `<div class="row"><div class="txt"><div class="title">${esc(i ? L(i.title) : e.itemId)}${badge}</div><div class="desc">${esc(parts)}</div></div>${can ? `<button class="btn" data-undo="${n}"${st.busy ? ' disabled' : ''}>${t('undo')}</button>` : `<span class="val">${t('journalNoUndo')}</span>`}</div>`;
   });
   const list = `<section><div class="panel"><div class="row"><div class="txt"><div class="title">${t('delLog')}</div><div class="desc">${t('delLogNote')}</div></div><button class="btn" data-act="dellog">${t('open')}</button></div></div></section>`;
   return list + (rows.length ? `<section><div class="panel">${rows.reverse().join('')}</div></section>` : `<p class="desc">${t('journalEmpty')}</p>`);
@@ -394,21 +431,22 @@ async function showDeletions() {
     if (r.code !== 0) throw new Error(r.stderr);
     const { path } = JSON.parse(r.stdout);
     if (path) await backend.reveal(path); else toast(t('delLogEmpty'));
-  } catch { toast(t('failed', { name: t('delLog') })); }
+  } catch (e) { fail(null, String(e?.message ?? e), null, t('failed', { name: t('delLog') })); }
 }
 
 async function undoEntry(n) {
   const e = st.journal[n], i = st.items[e?.itemId];
-  if (!i?.[e.undo] || st.busy) return;
-  st.busy = true; render();
+  if (!i?.[e.undo] || busyNow()) return;
+  st.busy = true; st.progress = running(i, 'applying', 0, 1); render();
+  const tick = setInterval(tickBar, 1000);
   let r = { code: -1 };
   try {
-    r = await backend.run(i, e.undo).catch(() => ({ code: -1 }));
-    if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo');
+    r = await backend.run(i, e.undo).catch((x) => ({ code: -1, stderr: String(x) }));
+    if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo'); else await fail(i, String(r.stderr ?? '').trim(), 'undo');
     st.journal = await backend.journalRead().catch(() => st.journal);
     if (r.code === 0 && st.res[i.id] && i.detect) await detect(i); // keep the shown state true
-  } catch { r = { code: -1 }; } finally { st.busy = false; render(); }
-  toast(r.code === 0 ? t('undone') : t('failed', { name: L(i.title) }));
+  } catch (x) { r = { code: -1 }; fail(i, String(x?.message ?? x), 'undo'); } finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
+  if (r.code === 0) toast(t('undone'));
 }
 
 // Settings profile: the on/off state of every switch, as JSON. Import only knows the ids of this catalog and goes through the normal confirm dialog.
@@ -416,16 +454,18 @@ const profileToggles = () => st.mods.flatMap((m) => m.items).filter((i) => i.kin
 
 async function readToggles() { // detect only the switches not read yet (not a whole scan)
   const todo = profileToggles().filter((i) => !st.res[i.id]);
-  if (!todo.length) return;
+  if (!todo.length) return true;
+  if (busyNow()) return false;
   st.busy = true; render();
   const tick = setInterval(tickBar, 1000);
   let n = 0;
-  try { for (const i of todo) { st.progress = { title: L(i.title), start: Date.now(), done: n++, total: todo.length, key: 'scanning' }; renderBar(); await detect(i); } }
+  try { for (const i of todo) { st.progress = running(i, 'scanning', n++, todo.length); renderBar(); await detect(i); } }
   finally { clearInterval(tick); st.progress = null; st.busy = false; render(); }
+  return true;
 }
 
 async function exportProfile() {
-  await readToggles();
+  if (!await readToggles()) return;
   const toggles = Object.fromEntries(profileToggles().filter((i) => st.res[i.id]?.state !== undefined).map((i) => [i.id, !!st.res[i.id].state]));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'cleanamax', version: 1, toggles }, null, 2)], { type: 'application/json' }));
@@ -442,7 +482,7 @@ function importProfile() {
     let prof;
     try { prof = JSON.parse(await inp.files[0].text()); } catch { /* not JSON */ }
     if (prof?.app !== 'cleanamax' || typeof prof.toggles !== 'object' || !prof.toggles) return toast(t('profileBad'));
-    await readToggles();
+    if (!await readToggles()) return;
     const ok = (id, v) => typeof v === 'boolean' && st.items[id]?.kind === 'toggle' && !soon(st.items[id]) && !st.items[id].internal && st.res[id]?.state !== undefined;
     const known = Object.entries(prof.toggles).filter(([id, v]) => ok(id, v));
     const list = known.filter(([id, v]) => st.res[id].state !== v).map(([id, v]) => ({ i: st.items[id], field: v ? 'apply' : 'undo', tag: t(v ? 'turnOn' : 'turnOff') }));
@@ -457,10 +497,11 @@ function render() {
   const m = st.byId[st.cur];
   const list = $('list').scrollTop;
   $('side').innerHTML = '<h2 class="brand"><img src="logo.svg" alt="" width="24" height="24">Cleanamax</h2>' + st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('') + diskWidget() + footer();
-  $('head').innerHTML = `<h1>${esc(m ? L(m.title) : t('journal'))}</h1>${st.cur === 'home' ? `<p>${t('homeSub')}</p>` : ''}${backend.preview ? `<p>${t('preview')}</p>` : ''}`;
+  $('head').innerHTML = `<h1>${esc(m ? L(m.title) : t('journal'))}</h1>${st.cur === 'home' ? `<p>${t('homeSub')}</p><p id="running" role="status" hidden></p>` : ''}${backend.preview ? `<p>${t('preview')}</p>` : ''}`;
   $('list').innerHTML = m ? groups(m) + (st.cur === 'home' ? homeModules() : '') : journalRows();
   $('list').scrollTop = list;
-  $('bar').hidden = st.cur === 'journal'; // nothing to analyse or apply there
+  $('error').hidden = !st.error;
+  $('error').innerHTML = st.error ? `<span>${esc(st.error)}</span><div class="btns"><button class="btn" data-nav="journal">${t('journal')}</button><button class="btn" data-act="closeerror">${t('close')}</button></div>` : '';
   $('banner').hidden = !st.reboot;
   $('banner').innerHTML = `<span>${t('rebootBanner')}</span><div class="btns"><button class="btn" data-act="later">${t('rebootLater')}</button><button class="btn primary" data-act="reboot">${t('rebootNow')}</button></div>`;
   renderBar();
@@ -469,7 +510,11 @@ function render() {
 // One big blue button for the next step: analyse, then clean / optimise / apply what is ticked (this page; home covers every analysed one).
 function barButtons(list, n, scanned) {
   const btn = (act, label, cls = 'primary big') => `<button class="btn ${cls}" data-act="${act}"${st.busy ? ' disabled' : ''}>${label}</button>`;
-  if (st.busy) return btn('scan', t(st.progress?.key === 'applying' ? 'working' : 'analyzing'));
+  if (st.busy) {
+    const p = st.progress;
+    const stop = p?.stoppable ? `<button class="btn big" data-act="stop"${p.stopping ? ' disabled' : ''}>${t(p.stopping ? 'stopping' : 'stop')}</button>` : '';
+    return stop + btn('scan', t(p?.key === 'applying' ? 'working' : 'analyzing'));
+  }
   const again = t(scanned ? 'analyzeAgain' : st.cur === 'home' ? 'analyzeAll' : 'analyze');
   if (!n) return btn('scan', again);
   const clean = list.every((e) => e.i.kind === 'clean');
@@ -478,16 +523,29 @@ function barButtons(list, n, scanned) {
   return btn('scan', again, 'link') + btn('apply', label);
 }
 
+const mmss = (s) => (s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`);
+
 function renderBar() {
   const list = pending();
   const n = list.reduce((s, e) => s + (e.rows?.length ?? 1), 0);
   const scanned = st.cur === 'home' ? st.mods.some((x) => st.scanned[x.id]) : st.scanned[st.cur];
-  const p = st.busy && st.progress, d = p?.detail; // d = {text, pct} from a long script (which file, how far)
-  const s = p ? Math.floor((Date.now() - p.start) / 1000) : 0;
-  const info = p ? (d ? t('progressDetail', { name: p.title, text: d.text, s }) : t(p.key, { name: p.title, s })) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
-  const pct = p ? Math.round(((p.done + (d ? d.pct / 100 : 0)) / p.total) * 100) : 0;
-  $('bar').innerHTML = `${p ? `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` : ''}<span class="info">${esc(info)}</span>
+  const p = st.busy && st.progress, d = p?.detail; // d = {file, n, of, filePct, pct} from a long script
+  const time = p ? mmss(Math.floor((Date.now() - p.start) / 1000)) : '';
+  const info = p ? (d ? t('progressDetail', { ...d, name: p.title, time }) : t(p.key, { name: p.title, time })) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
+  if (p) p.pct = Math.max(p.pct ?? 0, Math.round(((p.done + (d ? d.pct / 100 : 0)) / p.total) * 100)); // never goes back
+  $('bar').hidden = st.cur === 'journal' && !st.busy; // nothing to analyse or apply there
+  $('bar').innerHTML = `${p ? `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><i style="width:${p.pct}%"></i></div>` : ''}<span class="info">${esc(info)}</span>
     <div class="btns">${barButtons(list, n, scanned)}</div>`;
+  // Seen from every page: a dot on the sidebar entry of each working module, and one line on Home. A disk map being drawn counts too.
+  const drilling = Object.keys(st.map).filter((id) => st.map[id].busy);
+  const ids = [...(p?.ids ?? []), ...drilling];
+  const mods = st.mods.filter((m) => m.items.some((i) => ids.includes(i.id)));
+  for (const el of $('side').querySelectorAll('[data-nav]')) el.classList.toggle('working', mods.some((m) => m.id === el.dataset.nav));
+  const line = $('running');
+  if (line) {
+    line.hidden = !mods.length;
+    line.textContent = mods.length ? t('runningNow', { mods: mods.map((m) => L(m.title)).join(', '), what: p ? info : t('mapScanning', { path: st.map[drilling[0]].target }) }) : '';
+  }
 }
 
 document.addEventListener('click', async (e) => {
@@ -507,6 +565,8 @@ document.addEventListener('click', async (e) => {
     if (i?.url) backend.openUrl(i.url);
     else if (i && (!i.irreversible || await confirmDialog([{ i, field: 'apply' }]))) execute([{ i, field: 'apply' }]);
   } else if (act === 'scan') scan();
+  else if (act === 'stop') { if (st.progress) { st.progress.stopping = true; renderBar(); backend.stop().catch((x) => fail(null, String(x))); } }
+  else if (act === 'closeerror') { st.error = null; render(); }
   else if (act === 'apply') { const list = pending(); const ans = list.length && await confirmDialog(list); if (ans) execute(list, ans === 'rp'); }
   else if (act === 'export') exportProfile();
   else if (act === 'dellog') showDeletions();

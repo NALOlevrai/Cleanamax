@@ -48,6 +48,7 @@ const MAPROWS = (root) => {
   return { root, bytes: rows.filter((r) => r.lvl === 1).reduce((s, r) => s + r.bytes, 0), rows };
 };
 const toggles = {};
+let prog = '', stopAsked = false;
 const log = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (o = {}) => ({ code: 0, stdout: JSON.stringify(o), stderr: '' });
@@ -61,12 +62,20 @@ export const fake = {
     if (field === 'detect' && item.drill && rows) { await sleep(600); return ok(MAPROWS(rows[0] === 0 ? DRIVES_MAP[rows[1]].path : 'D:\\Programmes\\')); }
     if (field === 'detect') return ok(item.id in toggles ? { state: toggles[item.id] } : SAMPLES[item.id]);
     if (item.id === 'deletion-log') return ok({ path: 'C:\\Users\\you\\AppData\\Roaming\\Cleanamax\\deletions.log' });
+    if (item.stop) { // pretend files with progress like the real script's, Stop, and one failure to see the error display
+      stopAsked = false;
+      const of = rows.length + 1;
+      for (let n = 1; n <= of && !stopAsked; n++) for (let f = 0; f <= 100 && !stopAsked; f += 5) { prog = JSON.stringify({ file: `sample-${n}.mp4`, n, of, filePct: f, pct: Math.floor((100 * (n - 1) + f) / of) }); await sleep(500); }
+      prog = '';
+      return ok(stopAsked ? { moved: 0, failed: [], stopped: true } : { moved: of - 1, failed: [{ path: 'D:\\Videos\\old-hevc.mkv', reason: 'not smaller by 10 % or more: original kept' }] });
+    }
     if (item.kind === 'toggle') toggles[item.id] = field === 'apply';
     return ok(rows ? { moved: rows.length, failed: [] } : {});
   },
-  journal: async (...a) => { console.log('journal', ...a); log.push({ time: Math.floor(Date.now() / 1000), itemId: a[0], undo: a[1], rows: a[2], bytes: a[3], action: a[4] }); },
+  journal: async (...a) => { console.log('journal', ...a); log.push({ time: Math.floor(Date.now() / 1000), itemId: a[0], undo: a[1], rows: a[2], bytes: a[3], action: a[4], error: a[5] }); },
   journalRead: async () => log,
-  progress: async () => '',
+  progress: async () => prog,
+  stop: async () => { stopAsked = true; },
   reveal: async (path) => console.log('reveal', path),
   reboot: async () => console.log('reboot'),
   openUrl: async (url) => console.log('openUrl', url),

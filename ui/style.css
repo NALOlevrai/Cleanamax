@@ -77,7 +77,12 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .prog i { display: block; height: 100%; background: var(--accent); transition: width .25s; }
 .btns { display: flex; gap: 8px; }
 #banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 40px 12px; padding: 10px 14px; border-radius: 10px; background: var(--warnBg); color: var(--warnFg); }
-#banner[hidden], #toast[hidden] { display: none; }
+#error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 40px 0; padding: 10px 14px; border-radius: 10px; background: var(--warnBg); color: var(--warnFg); }
+#banner[hidden], #toast[hidden], #error[hidden] { display: none; }
+.nav.working::after { content: ""; margin-left: auto; flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--accent); animation: pulse 1.2s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .25; } }
+#head p#running { color: var(--accentFg); font-weight: 600; }
+.paths.raw div { white-space: pre-wrap; overflow-wrap: anywhere; max-width: none; }
 #toast { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--bg); box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #toast button { border: 0; background: none; color: var(--accentFg); font-weight: 600; padding: 0; }
 dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 20px 22px; width: 440px; max-width: 90vw; }

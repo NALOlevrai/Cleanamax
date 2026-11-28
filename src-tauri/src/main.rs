@@ -4,7 +4,7 @@
 // script stored in the catalog embedded in this exe. Nothing from the UI is put in a script.
 // Admin: the release exe carries a requireAdministrator manifest (build.rs), so HKLM / services / powercfg scripts just work.
 
-use std::{collections::HashMap, fs, io::Write, os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::{Mutex, OnceLock}};
+use std::{collections::HashMap, ffi::c_void, fs, io::Write, os::windows::{io::{AsRawHandle, FromRawHandle, OwnedHandle}, process::CommandExt}, path::PathBuf, process::{Child, Command, Stdio}, sync::{Mutex, OnceLock}};
 
 const NO_WINDOW: u32 = 0x08000000;
 const PRELUDE: &str = include_str!("../prelude.ps1");
@@ -32,6 +32,23 @@ fn find_item(id: &str) -> Result<&'static serde_json::Value, String> {
 extern "system" {
     fn GetLogicalDrives() -> u32;
     fn GetDriveTypeW(root: *const u16) -> u32;
+    fn CreateJobObjectW(attributes: *const u8, name: *const u16) -> *mut c_void;
+    fn SetInformationJobObject(job: *mut c_void, class: i32, info: *const u64, len: u32) -> i32;
+    fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+}
+
+/// A Windows job holding `child` and everything it starts. Windows kills them all when the handle closes: when it is dropped, or when the app ends in any way.
+fn job_for(child: &Child) -> Result<OwnedHandle, String> {
+    let fail = || format!("job object: {}", std::io::Error::last_os_error());
+    unsafe {
+        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if raw.is_null() { return Err(fail()); }
+        let job = OwnedHandle::from_raw_handle(raw);
+        let mut limits = [0u64; 18]; // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (144 bytes on 64-bit), all zero but LimitFlags (byte 16)
+        limits[2] = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if SetInformationJobObject(raw, 9, limits.as_ptr(), 144) == 0 || AssignProcessToJobObject(raw, child.as_raw_handle()) == 0 { return Err(fail()); }
+        Ok(job)
+    }
 }
 
 /// PowerShell array body of the roots of every fixed disk ('C:\','D:\'), asked to Windows once per run of the app (every script used to ask again, ~1 s each).
@@ -53,7 +70,9 @@ fn timeout_secs(item: &serde_json::Value) -> u64 {
 /// Run PowerShell source (fed through stdin, so no quoting problems). After `timeout` seconds the whole process tree is killed and the result is a failure (code -1).
 /// `analysed` (hex of the newline-separated paths) becomes $AnalysedHex, `prev` (hex of the JSON saved when the item was applied) becomes $PrevHex:
 /// hex has no quote or syntax characters, so neither can change the script.
-fn powershell(script: &str, analysed: Option<&str>, prev: Option<&str>, timeout: u64) -> Result<PsResult, String> {
+/// `tied`: the script and its children (ffmpeg...) die with the app, and nothing it started outlives it. Not for other applies: a half-run one could leave
+/// services stopped, and some open a window that must stay (Disk Cleanup).
+fn powershell(script: &str, analysed: Option<&str>, prev: Option<&str>, timeout: u64, tied: bool) -> Result<PsResult, String> {
     let mut child = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"])
         .creation_flags(NO_WINDOW)
@@ -61,6 +80,8 @@ fn powershell(script: &str, analysed: Option<&str>, prev: Option<&str>, timeout:
         .env("CM_DRYRUN", "") // dry run is for tools/run-item.mjs only
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
+    // Before the script is sent, so it cannot start anything outside the job. Closed (everything left is killed) when this function returns.
+    let _job = match tied.then(|| job_for(&child)).transpose() { Ok(j) => j, Err(e) => { let _ = child.kill(); return Err(e); } };
     // $Drives = roots of every fixed disk (C:\, D:\...): scripts use it, never a hardcoded C:.
     let hex = analysed.map(|h| format!("$AnalysedHex='{h}'\n")).unwrap_or_default()
         + &prev.map(|h| format!("$PrevHex='{h}'\n")).unwrap_or_default();
@@ -124,12 +145,26 @@ fn journal_file() -> Result<PathBuf, String> {
     Ok(PathBuf::from(std::env::var("APPDATA").map_err(|e| e.to_string())?).join("Cleanamax").join("journal.json"))
 }
 
+/// Its presence asks the running "stop" item (compression) to stop: the script then removes only its own temp file.
+fn stop_file() -> Result<PathBuf, String> { Ok(journal_file()?.with_file_name("stop")) }
+
+#[tauri::command]
+fn stop() -> Result<(), String> {
+    let f = stop_file()?;
+    fs::create_dir_all(f.parent().unwrap()).and_then(|_| fs::write(&f, "")).map_err(|e| e.to_string())
+}
+
 /// The "prev" of the newest journal entry of this item (what it looked like before the last apply), as hex of {"prev": ...} (read by the scripts as $Prev.prev).
 /// A newer entry without "prev" (an undo, or a clean) means nothing to restore.
 fn last_prev_hex(item_id: &str) -> Option<String> {
     let all: Vec<serde_json::Value> = serde_json::from_str(&fs::read_to_string(journal_file().ok()?).ok()?).ok()?;
-    let prev = all.iter().rev().find(|e| e["itemId"] == item_id)?.get("prev")?;
+    let prev = newest_change(&all, item_id)?.get("prev")?;
     (!prev.is_null()).then(|| serde_json::json!({ "prev": prev }).to_string().bytes().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The newest journal entry of this item that records a change (error entries changed nothing we could restore from).
+fn newest_change<'a>(all: &'a [serde_json::Value], item_id: &str) -> Option<&'a serde_json::Value> {
+    all.iter().rev().find(|e| e["itemId"] == item_id && e["error"].is_null())
 }
 
 /// Running total of what clean applies freed: the file content after adding the `bytes` of an apply output, None if it reports none.
@@ -198,7 +233,9 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
         Some(paths.join("\n").bytes().map(|b| format!("{b:02x}")).collect::<String>())
     } else { None };
     let prev = if action == "undo" { last_prev_hex(&item_id) } else { None };
-    let res = tauri::async_runtime::spawn_blocking(move || powershell(&script, hex.as_deref(), prev.as_deref(), timeout)).await.map_err(|e| e.to_string())??;
+    if item["stop"] == true && action == "apply" { let _ = fs::remove_file(stop_file()?); } // an old Stop must not end this run
+    let tied = action == "detect" || item["stop"] == true;
+    let res = tauri::async_runtime::spawn_blocking(move || powershell(&script, hex.as_deref(), prev.as_deref(), timeout, tied)).await.map_err(|e| e.to_string())??;
     // An apply may print {"prev": ...}: what it replaced. It goes to the journal with the next journal_append, never through the UI.
     if action == "apply" && res.code == 0 {
         if let Some(p) = serde_json::from_str::<serde_json::Value>(&res.stdout).ok().and_then(|v| v.get("prev").cloned()) {
@@ -225,11 +262,12 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
 #[tauri::command]
 fn read_catalog() -> Result<&'static Vec<serde_json::Value>, String> { catalog() }
 
-/// Append {time, itemId, undo, rows, bytes, action[, prev]} to %APPDATA%\Cleanamax\journal.json. `prev` = the state the last apply replaced. `undo` is the action that reverts it
+/// Append {time, itemId, undo, rows, bytes, action[, prev][, error]} to %APPDATA%\Cleanamax\journal.json. `prev` = the state the last apply replaced. `undo` is the action that reverts it
 /// ("apply" | "undo"), or null if it cannot be reverted. Undo later goes through run_item, never script text.
 /// rows / bytes / action ("apply" | "undo": what was run) are only shown in the Journal screen.
+/// error = what a failed run said (shown in the Journal, never run). Such an entry offers no undo and takes no "prev".
 #[tauri::command]
-fn journal_append(item_id: String, undo: Option<String>, rows: Option<u64>, bytes: Option<u64>, action: Option<String>) -> Result<(), String> {
+fn journal_append(item_id: String, undo: Option<String>, rows: Option<u64>, bytes: Option<u64>, action: Option<String>, error: Option<String>) -> Result<(), String> {
     find_item(&item_id)?;
     if undo.as_deref().is_some_and(|u| u != "apply" && u != "undo") { return Err("bad undo".into()); }
     if action.as_deref().is_some_and(|u| u != "apply" && u != "undo") { return Err("bad action".into()); }
@@ -239,7 +277,10 @@ fn journal_append(item_id: String, undo: Option<String>, rows: Option<u64>, byte
         .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut entry = serde_json::json!({ "time": secs, "itemId": item_id, "undo": undo, "rows": rows, "bytes": bytes, "action": action });
-    if let Some(p) = pending_prev().lock().unwrap().remove(&item_id) { entry["prev"] = p; }
+    match error {
+        Some(e) => entry["error"] = e.chars().take(2000).collect::<String>().into(),
+        None => if let Some(p) = pending_prev().lock().unwrap().remove(&item_id) { entry["prev"] = p; },
+    }
     all.push(entry);
     fs::write(&file, serde_json::to_string_pretty(&all).unwrap()).map_err(|e| e.to_string())
 }
@@ -297,7 +338,7 @@ fn reboot() -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![run_item, read_catalog, journal_append, journal_read, progress, open_url, reveal, reboot])
+        .invoke_handler(tauri::generate_handler![run_item, read_catalog, journal_append, journal_read, progress, stop, open_url, reveal, reboot])
         .run(tauri::generate_context!())
         .expect("error while running Cleanamax");
 }
@@ -396,10 +437,18 @@ mod tests {
     }
     #[test]
     fn journal_append_rejects_bad_values() {
-        assert_eq!(journal_append("nope".into(), None, None, None, None).err().as_deref(), Some("unknown item: nope"));
-        assert_eq!(journal_append("game-mode".into(), Some("rm".into()), None, None, None).err().as_deref(), Some("bad undo"));
-        assert_eq!(journal_append("game-mode".into(), None, None, None, Some("x".into())).err().as_deref(), Some("bad action"));
+        assert_eq!(journal_append("nope".into(), None, None, None, None, None).err().as_deref(), Some("unknown item: nope"));
+        assert_eq!(journal_append("game-mode".into(), Some("rm".into()), None, None, None, None).err().as_deref(), Some("bad undo"));
+        assert_eq!(journal_append("game-mode".into(), None, None, None, Some("x".into()), None).err().as_deref(), Some("bad action"));
     }
+    #[test]
+    fn error_entries_keep_the_previous_state() {
+        let all: Vec<serde_json::Value> = serde_json::from_str(r#"[{"itemId":"a","prev":1},{"itemId":"a","error":"boom"}]"#).unwrap();
+        assert_eq!(newest_change(&all, "a").unwrap()["prev"], 1);
+        assert!(newest_change(&all, "b").is_none());
+    }
+    #[test]
+    fn compressor_can_be_stopped() { for id in ["video-compress", "audio-flac"] { assert_eq!(find_item(id).unwrap()["stop"], true); } }
     #[test]
     fn drives_are_fixed_disk_roots() {
         let d = drives();
@@ -413,10 +462,19 @@ mod tests {
     }
     #[test]
     fn slow_script_is_killed() {
-        let r = powershell("Start-Sleep -Seconds 30", None, None, 2).unwrap();
+        let r = powershell("Start-Sleep -Seconds 30", None, None, 2, false).unwrap();
         assert_eq!(r.code, -1);
         assert!(r.stderr.starts_with("timeout"));
-        assert_eq!(powershell("'ok'", None, None, 30).unwrap().stdout, "ok");
+        assert_eq!(powershell("'ok'", None, None, 30, false).unwrap().stdout, "ok");
+    }
+    #[test]
+    fn tied_scripts_leave_no_child_behind() {
+        let start = "(Start-Process ping -ArgumentList '-n','20','127.0.0.1' -WindowStyle Hidden -PassThru).Id";
+        for (tied, alive) in [(true, "False"), (false, "True")] {
+            let pid: u32 = powershell(start, None, None, 30, tied).unwrap().stdout.parse().unwrap();
+            let check = format!("Start-Sleep -Milliseconds 500; [bool](Get-Process -Id {pid} -ErrorAction SilentlyContinue); Stop-Process -Id {pid} -ErrorAction SilentlyContinue");
+            assert!(powershell(&check, None, None, 30, false).unwrap().stdout.starts_with(alive), "tied={tied}");
+        }
     }
     #[test]
     fn catalog_embedded() { assert!(find_item("game-mode").is_ok() && find_item("nope").is_err()); }

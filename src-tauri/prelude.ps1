@@ -1008,11 +1008,17 @@ function Set-Setting([string]$Id, [bool]$V) {
 function Write-Setting([string]$Id) { Write-Json @{ state = (Get-Setting $Id) } }
 
 # Progress of a long apply: the app reads this file once a second and shows it in the bottom bar.
-function Write-Prog([string]$Text, [double]$Pct) {
+# $Idx of $N = which file, $Part = how much of it is done (0..1). A failed write (the file is being read) never stops the work.
+function Write-Prog([string]$File, [int]$Idx, [int]$N, [double]$Part) {
   if ($DryRun) { return }
-  New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
-  [IO.File]::WriteAllText("$AppDir\progress.json", (@{ text = $Text; pct = [int][math]::Round($Pct) } | ConvertTo-Json -Compress)) # UTF-8 without BOM: the app parses it
+  $Part = [math]::Max(0.0, [math]::Min(1.0, $Part)) # 1.0, not 1: [math]::Min(1, 0.4) picks the int overload and gives 0
+  try {
+    New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
+    [IO.File]::WriteAllText("$AppDir\progress.json", (@{ file = $File; n = $Idx; of = $N; filePct = [int][math]::Floor(100 * $Part); pct = [int][math]::Floor(100 * ($Idx - 1 + $Part) / $N) } | ConvertTo-Json -Compress)) # UTF-8 without BOM: the app parses it
+  } catch { }
 }
+# The Stop button: main.rs writes the file, and removes it when a compression starts.
+function Test-StopAsked { Test-Path -LiteralPath "$AppDir\stop" }
 function Clear-Prog { Remove-Item -LiteralPath "$AppDir\progress.json" -Force -ErrorAction SilentlyContinue }
 
 # Run a native tool, return {code, out}. stderr is folded into out and never throws.
@@ -1116,17 +1122,23 @@ function Read-OutTime([string]$Path) {
 }
 function Invoke-Encode([string]$Ff, [string[]]$A, [double]$Dur, [string]$Label, [int]$Idx, [int]$N) {
   $tag = [guid]::NewGuid().ToString('N'); $prog = Join-Path ([IO.Path]::GetTempPath()) "cleanamax-$tag.prog"; $err = Join-Path ([IO.Path]::GetTempPath()) "cleanamax-$tag.err"
+  $p = $null # else the finally below could see a caller's $p
   try {
     $p = Start-Process -FilePath $Ff -ArgumentList (Join-Args (@('-progress', $prog) + $A)) -NoNewWindow -PassThru -RedirectStandardError $err
     [void]$p.Handle
+    $part = 0.0
     while (-not $p.HasExited) {
+      if ($Dur -gt 0) { $part = [math]::Max($part, (Read-OutTime $prog) / $Dur) } # never goes back
+      Write-Prog $Label $Idx $N $part
       Start-Sleep -Milliseconds 800
-      $t = Read-OutTime $prog
-      if ($t -ge 0 -and $Dur -gt 0) { Write-Prog "$Idx/$N $Label" (100 * ($Idx - 1 + [math]::Min(1, $t / $Dur)) / $N) }
+      if (Test-StopAsked) { throw 'stopped by you' }
     }
     $p.WaitForExit()
     if ($p.ExitCode -ne 0) { throw ('ffmpeg failed: ' + ((Get-Content -LiteralPath $err -ErrorAction SilentlyContinue | Select-Object -Last 1))) }
-  } finally { Remove-Item -LiteralPath $prog, $err -Force -ErrorAction SilentlyContinue }
+  } finally {
+    if ($p -and -not $p.HasExited) { $p.Kill(); $p.WaitForExit() } # never leave an encoder writing behind our back
+    Remove-Item -LiteralPath $prog, $err -Force -ErrorAction SilentlyContinue
+  }
 }
 # Encode $Src to $Tmp, check the result, and only then: original to the Recycle Bin, $Tmp renamed to $Out. Any failure leaves the original and removes $Tmp.
 # Checks: the new file has the stream, its duration is within $Tol s of the original, and it is smaller by at least $MinGain.
@@ -1138,7 +1150,8 @@ function Convert-Media([string]$Src, [string]$Out, [string]$Tmp, [string[]]$A, [
   if ($dur -le 0) { throw 'cannot read the duration' }
   if ((Test-Path -LiteralPath $Out) -and $Out -ne $Src) { throw 'a file with the new name already exists' }
   Invoke-Row "encode $Src -> $Tmp, then check, Recycle Bin, rename to $Out" {
-    Remove-Item -LiteralPath $Tmp -Force -ErrorAction SilentlyContinue # a leftover of an earlier run
+    # A leftover of an earlier run. If it cannot be removed, someone is still writing it: two encoders on one file would corrupt the result.
+    if (Test-Path -LiteralPath $Tmp) { try { Remove-Item -LiteralPath $Tmp -Force -ErrorAction Stop } catch { throw "temp file in use by another compression: $Tmp" } }
     try {
       Invoke-Encode $ff (@('-hide_banner', '-y', '-nostdin', '-v', 'error', '-stats_period', '1', '-i', $Src) + $A + @($Tmp)) $dur ([IO.Path]::GetFileName($Src)) $Idx $N
       $new = (Get-Item -LiteralPath $Tmp).Length
@@ -1160,9 +1173,14 @@ function Compress-Picked([string]$Kind) {
   $keys = @(Get-PickedKeys); $script:Freed = 0; $script:Idx = 0
   $enc = $null
   if ($Kind -eq 'video') { $enc = Get-Encoder $ff; if (-not $enc) { [Console]::Error.WriteLine('no usable encoder'); exit 1 } }
+  $lock = New-Object Threading.Mutex($false, 'Global\CleanamaxCompress') # one compression at a time on this PC; Windows frees it if the script dies
+  $mine = $false; try { $mine = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mine = $true }
+  if (-not $mine) { [Console]::Error.WriteLine('a compression is already running'); exit 1 }
+  Clear-Prog
   try {
     $r = Invoke-Each $keys { param($k)
       $script:Idx++
+      if (Test-StopAsked) { throw 'stopped by you' }
       $ext = [IO.Path]::GetExtension($k).ToLower(); $base = $k.Substring(0, $k.Length - $ext.Length)
       if ($k -notmatch '^[A-Za-z]:\\' -or $k.StartsWith($env:SystemRoot, 'OrdinalIgnoreCase') -or $k -like '*.cleanamax.tmp.*' -or -not (Test-Path -LiteralPath $k -PathType Leaf)) { throw 'not a file to compress' }
       if ($Kind -eq 'video') {
@@ -1177,9 +1195,11 @@ function Compress-Picked([string]$Kind) {
         Convert-Media $k "$base.flac" "$base.cleanamax.tmp.flac" @('-map', '0:a:0', '-c:a', 'flac', '-compression_level', '8', '-map_metadata', '0') 'a' 0 0.5 $script:Idx $keys.Count
       }
     }
-  } finally { Clear-Prog }
+  } finally { Clear-Prog; $lock.ReleaseMutex() }
   $r.bytes = [int64]$script:Freed
-  if ($Kind -eq 'video' -and (Get-Setting 'shutdown-when-done')) {
+  $r.stopped = @($r.failed | Where-Object { $_.reason -eq 'stopped by you' }).Count -gt 0
+  $r.failed = @($r.failed | Where-Object { $_.reason -ne 'stopped by you' }) # not failures: left untouched
+  if ($Kind -eq 'video' -and -not $r.stopped -and (Get-Setting 'shutdown-when-done')) {
     Invoke-Change 'shutdown /s /t 60' { shutdown /s /t 60 /c 'Cleanamax: compression finished' | Out-Null }
     Set-Setting 'shutdown-when-done' $false # one shot, so a forgotten switch never shuts the PC down later
     $r.note = T 'Extinction dans 60 secondes. Pour annuler : bouton \u00ab Annuler l''extinction \u00bb.' 'Shutting down in 60 seconds. To cancel: the "Cancel shutdown" button.'
