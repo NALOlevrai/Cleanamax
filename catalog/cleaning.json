@@ -38,7 +38,7 @@
       "reboot": false,
       "default": true,
       "detect": "$f=Get-ChildItem -LiteralPath $env:TEMP -Recurse -Force -File -ErrorAction SilentlyContinue; $b=($f | Measure-Object Length -Sum).Sum; @{bytes=[int64]$b; count=@($f).Count} | ConvertTo-Json -Compress",
-      "apply": "Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
+      "apply": "$m=0; $f=@(); Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $_.FullName) { $f += @{ path = $_.FullName; reason = 'in use' } } else { $m++ } }; @{ moved = $m; failed = $f } | ConvertTo-Json -Compress -Depth 3"
     },
     {
       "id": "temp-windows",
@@ -125,7 +125,7 @@
       "reboot": false,
       "default": true,
       "detect": "Write-Stats (Get-GpuCaches)",
-      "apply": "Remove-AllToBin (Get-GpuCaches)",
+      "apply": "Remove-AllToBin",
       "bin": true
     },
     {
@@ -281,7 +281,7 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Stats (Get-UpdaterFolders)",
-      "apply": "Remove-AllToBin (Get-UpdaterFolders)",
+      "apply": "Remove-AllToBin",
       "bin": true
     },
     {
@@ -301,7 +301,7 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Stats (Get-ElectronCaches)",
-      "apply": "Remove-AllToBin (Get-ElectronCaches)",
+      "apply": "Remove-AllToBin",
       "bin": true
     },
     {
@@ -321,7 +321,7 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Stats (Get-DevCaches)",
-      "apply": "Remove-AllToBin (Get-DevCaches)",
+      "apply": "Remove-AllToBin",
       "bin": true
     },
     {
@@ -460,7 +460,7 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Stats (Get-ProjectLeftovers 'godot')",
-      "apply": "Remove-AllToBin (Get-ProjectLeftovers 'godot')",
+      "apply": "Remove-AllToBin",
       "bin": true
     },
     {
@@ -480,7 +480,7 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Stats (Get-ProjectLeftovers 'unreal')",
-      "apply": "Remove-AllToBin (Get-ProjectLeftovers 'unreal')",
+      "apply": "Remove-AllToBin",
       "bin": true
     },
     {
@@ -500,7 +500,7 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Stats (Get-ProjectLeftovers 'gradle')",
-      "apply": "Remove-AllToBin (Get-ProjectLeftovers 'gradle')",
+      "apply": "Remove-AllToBin",
       "bin": true
     },
     {

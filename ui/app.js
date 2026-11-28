@@ -79,10 +79,11 @@ function pending() {
 
 async function execute(list) {
   st.busy = true; render();
-  const done = [];
+  const done = [], sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
   for (const { i, field } of list) {
     const r = await backend.run(i, field).catch((e) => ({ code: -1, stderr: String(e) }));
-    if (r.code !== 0) { toast(t('failed', { name: L(i.title) })); break; }
+    if (r.code !== 0) { toast(/scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : t('failed', { name: L(i.title) })); break; }
+    try { const o = JSON.parse(r.stdout); if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] }); } catch { /* toggles print nothing */ }
     // Journal entry: how to revert this change later.
     await backend.journal(i.id, i[opposite(field)] ? opposite(field) : null);
     done.push({ i, field });
@@ -92,7 +93,13 @@ async function execute(list) {
   st.busy = false; render();
   if (done.length) {
     const undoable = done.filter(({ i, field }) => i[opposite(field)]);
-    toast(t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null);
+    if (sums.length) {
+      const failed = sums.flatMap((s) => s.failed);
+      const key = sums.every((s) => s.i.bin) ? 'movedBin' : 'cleaned';
+      const rows = failed.map((f) => `<div>${esc(f.path)} <em>${esc(f.reason ?? '')}</em></div>`).join('');
+      toast(t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: failed.length }), null,
+        failed.length ? `<details class="paths"><summary>${t('showFailed')}</summary>${rows}</details>` : '');
+    } else toast(t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null);
   }
 }
 
@@ -119,13 +126,13 @@ function confirmDialog(list) {
 }
 
 let toastTimer;
-function toast(msg, undoFn) {
+function toast(msg, undoFn, details = '') {
   const el = $('toast');
-  el.innerHTML = `<span>${esc(msg)}</span>${undoFn ? `<button data-act="undo">${t('undo')}</button>` : ''}`;
+  el.innerHTML = `<span>${esc(msg)}</span>${undoFn ? `<button data-act="undo">${t('undo')}</button>` : ''}${details}`;
   el.hidden = false;
   el.querySelector('button')?.addEventListener('click', () => { el.hidden = true; undoFn(); });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 8000);
+  toastTimer = setTimeout(() => { el.hidden = true; }, details ? 30000 : 8000);
 }
 
 // ---------- rendering ----------

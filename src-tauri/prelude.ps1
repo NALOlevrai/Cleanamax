@@ -9,7 +9,7 @@ function Remove-ToBin([string]$Path) {
   if (-not (Test-Path -LiteralPath $p)) { return }
   Use-Cm
   $r = [Cm]::Trash($p)
-  if (Test-Path -LiteralPath $p) { throw "not moved to the Recycle Bin: $p (code $r)" }
+  if (Test-Path -LiteralPath $p) { throw "not moved to the Recycle Bin (code $r)" }
 }
 
 # detect output: {bytes,count,paths[,skipped]} for a list of folders (only existing ones are kept).
@@ -22,8 +22,17 @@ function Write-Stats($Paths) {
   if ($script:Skipped) { $o.skipped = @($script:Skipped) }
   $o | ConvertTo-Json -Compress -Depth 3
 }
-# apply: every folder to the Recycle Bin.
-function Remove-AllToBin($Paths) { foreach ($p in @($Paths)) { if ($p) { Remove-ToBin $p } } }
+# apply for "bin" items: send every analysed folder ($AnalysedHex, set by Rust from the last detect) to the Recycle Bin.
+# One failure never stops the others. Output: {moved:N, failed:[{path,reason}]}
+function Remove-AllToBin {
+  if ($null -eq $AnalysedHex) { throw 'scan first' }
+  $text = [Text.Encoding]::UTF8.GetString([byte[]]@($AnalysedHex -split '(..)' | Where-Object { $_ } | ForEach-Object { [Convert]::ToByte($_, 16) }))
+  $moved = 0; $failed = @()
+  foreach ($p in ($text -split "`n" | Where-Object { $_ })) {
+    try { Remove-ToBin $p; $moved++ } catch { $failed += @{ path = $p; reason = $_.Exception.Message } }
+  }
+  @{ moved = $moved; failed = $failed } | ConvertTo-Json -Compress -Depth 3
+}
 
 # detect output for list items: {rows:[{path,bytes}],bytes,count}, biggest first.
 function Write-Rows($Rows) {

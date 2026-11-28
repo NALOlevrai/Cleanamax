@@ -31,5 +31,9 @@
   "skippedRunning": "Skipped, app is running: {names}",
   "pathsFound": "{n} folder(s) found",
   "scanning": "Scanning: {name} · {s} s",
-  "confirmBin": "Folders go to the Recycle Bin: you can restore them."
+  "confirmBin": "Folders go to the Recycle Bin: you can restore them.",
+  "movedBin": "{n} folders moved to the Recycle Bin, {f} skipped (in use or too long)",
+  "cleaned": "{n} items cleaned, {f} skipped (in use or too long)",
+  "showFailed": "Show skipped",
+  "scanItemFirst": "Analyse first: {name}"
 }

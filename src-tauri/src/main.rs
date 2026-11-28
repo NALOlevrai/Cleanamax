@@ -5,12 +5,12 @@
 // TODO(admin): the app runs unelevated for now. Later: add a requireAdministrator
 // manifest (or relaunch elevated) for items that need HKLM / services / DISM.
 
-use std::{fs, io::Write, os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::OnceLock};
+use std::{collections::HashMap, fs, io::Write, os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::{Mutex, OnceLock}};
 
 const NO_WINDOW: u32 = 0x08000000;
-/// Links the app may open. Anything else is refused.
 const PRELUDE: &str = include_str!("../prelude.ps1");
 const CM_SRC: &str = include_str!("../cm.cs");
+/// Links the app may open. Anything else is refused.
 const LINKS: [&str; 1] = ["https://github.com/NALOlevrai/Cleanamax"];
 
 #[derive(serde::Serialize)]
@@ -30,7 +30,8 @@ fn find_item(id: &str) -> Result<&'static serde_json::Value, String> {
 }
 
 /// Run PowerShell source (fed through stdin, so no quoting problems).
-fn powershell(script: &str) -> Result<PsResult, String> {
+/// `analysed` (hex of the newline-separated paths) becomes $AnalysedHex: hex has no quote or syntax characters, so it cannot change the script.
+fn powershell(script: &str, analysed: Option<&str>) -> Result<PsResult, String> {
     let mut child = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"])
         .creation_flags(NO_WINDOW)
@@ -38,7 +39,8 @@ fn powershell(script: &str) -> Result<PsResult, String> {
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
     // $Drives = roots of every fixed disk (C:\, D:\...): scripts use it, never a hardcoded C:.
-    let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {{ $_.DeviceID + '\' }})\n{PRELUDE}\n{script}\nexit $LASTEXITCODE\n");
+    let hex = analysed.map(|h| format!("$AnalysedHex='{h}'\n")).unwrap_or_default();
+    let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {{ $_.DeviceID + '\' }})\n{hex}{PRELUDE}\n{script}\nexit $LASTEXITCODE\n");
     child.stdin.take().ok_or("no stdin")?.write_all(src.as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     Ok(PsResult {
@@ -48,12 +50,40 @@ fn powershell(script: &str) -> Result<PsResult, String> {
     })
 }
 
+/// Last detect result per "bin" item: the folders "Appliquer" may send to the Recycle Bin. Never taken from the UI.
+fn analysed() -> &'static Mutex<HashMap<String, Vec<String>>> {
+    static A: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    A.get_or_init(Default::default)
+}
+
+/// A folder a clean may touch: absolute local path (see reveal_ok), below a drive root, still existing.
+fn trash_ok(p: &str) -> bool { reveal_ok(p) && std::path::Path::new(p).components().count() > 2 }
+
+/// The "paths" of a detect result that pass trash_ok.
+fn detected_paths(stdout: &str) -> Vec<String> {
+    serde_json::from_str::<serde_json::Value>(stdout).ok()
+        .and_then(|v| v["paths"].as_array().cloned()).unwrap_or_default()
+        .iter().filter_map(|p| p.as_str()).filter(|p| trash_ok(p)).map(String::from).collect()
+}
+
 /// Run one catalog script: action is "detect", "apply" or "undo".
+/// Items with "bin": true: detect remembers its paths here; apply works on those paths only, and refuses without a detect.
 #[tauri::command]
 async fn run_item(item_id: String, action: String) -> Result<PsResult, String> {
     if !["detect", "apply", "undo"].contains(&action.as_str()) { return Err("bad action".into()); }
-    let script = find_item(&item_id)?[action.as_str()].as_str().ok_or("item has no such script")?;
-    tauri::async_runtime::spawn_blocking(move || powershell(script)).await.map_err(|e| e.to_string())?
+    let item = find_item(&item_id)?;
+    let script = item[action.as_str()].as_str().ok_or("item has no such script")?;
+    let bin = item["bin"] == true;
+    let hex = if bin && action == "apply" {
+        let paths: Vec<String> = analysed().lock().unwrap().get(&item_id).ok_or("scan first")?
+            .iter().filter(|p| trash_ok(p)).cloned().collect();
+        Some(paths.join("\n").bytes().map(|b| format!("{b:02x}")).collect::<String>())
+    } else { None };
+    let res = tauri::async_runtime::spawn_blocking(move || powershell(script, hex.as_deref())).await.map_err(|e| e.to_string())??;
+    if bin && action == "detect" && res.code == 0 {
+        analysed().lock().unwrap().insert(item_id, detected_paths(&res.stdout));
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -137,6 +167,17 @@ mod tests {
         assert!(!reveal_ok("Windows"));
         assert!(!reveal_ok(r"C:\no-such-folder-xyz"));
         assert!(!reveal_ok("C:\\Windows\"x"));
+    }
+    #[test]
+    fn detected_paths_are_filtered() {
+        let out = r#"{"paths":["C:\\Windows","C:\\","C:\\Windows\\..\\Windows","relative","C:\\nope-xyz",7],"bytes":1}"#;
+        assert_eq!(detected_paths(out), vec![r"C:\Windows".to_string()]);
+        assert!(detected_paths("not json").is_empty());
+    }
+    #[test]
+    fn bin_apply_needs_a_scan() {
+        let r = tauri::async_runtime::block_on(run_item("dev-package-caches".into(), "apply".into()));
+        assert_eq!(r.err().as_deref(), Some("scan first"));
     }
     #[test]
     fn catalog_embedded() { assert!(find_item("game-mode").is_ok() && find_item("nope").is_err()); }

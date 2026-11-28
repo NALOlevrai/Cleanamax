@@ -5,6 +5,10 @@ Every feature is one entry in `catalog/`. The UI is generated from it.
 
 ![Cleanamax, "Smoothness & latency" page](docs/screenshots/performance.png)
 
+![Disk space: biggest folders and developer caches, with an Open button](docs/screenshots/space.png)
+
+![Cleaning: leftovers of your projects (browser preview, sample data)](docs/screenshots/cleaning.png)
+
 **Status: early.** Only a few features work today (disk space, RAM speed, Game Mode, Game Bar, temp size). Most items are listed as "bientôt" (soon) and are disabled. The UI is French/English.
 
 ## Download
@@ -13,7 +17,7 @@ Get the single `Cleanamax.exe` from the [Releases](https://github.com/NALOlevrai
 
 ## Security model
 
-The window never sends script text to the system. It sends `(item id, detect|apply|undo)` and Rust runs the PowerShell stored in the catalog embedded in the exe. The webview has a strict CSP (no remote content), only 6 allowed commands, and `open_url` only opens the project's GitHub page. `reveal(path)` (the "Ouvrir" button) only accepts an existing absolute local path (drive letter, no UNC, no `..`, no quotes) and runs `explorer.exe /select,<path>` without a shell. Cleaning scripts only move to the Recycle Bin (never a permanent delete); the helper refuses relative paths and drive roots.
+The window never sends script text to the system. It sends `(item id, detect|apply|undo)` and Rust runs the PowerShell stored in the catalog embedded in the exe. The webview has a strict CSP (no remote content), only 6 allowed commands, and `open_url` only opens the project's GitHub page. `reveal(path)` (the "Ouvrir" button) only accepts an existing absolute local path (drive letter, no UNC, no `..`, no quotes) and runs `explorer.exe /select,<path>` without a shell. Cleaning scripts only move to the Recycle Bin (never a permanent delete); the helper refuses relative paths and drive roots. For items marked `bin`, Rust remembers the folders of the last "Analyser" in memory and "Appliquer" works on those only (re-checked as existing absolute local paths, handed to the script as hex, never as script text); without an analysis it refuses. One folder that cannot be moved does not stop the others: apply returns `{"moved":N,"failed":[{path,reason}]}`.
 
 ## Run
 
