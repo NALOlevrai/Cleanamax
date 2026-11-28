@@ -32,7 +32,12 @@
       "risk": "safe",
       "recommended": false,
       "reboot": true,
-      "default": false
+      "default": false,
+      "apply": "Repair-Network",
+      "irreversible": {
+        "fr": "Réparer le réseau ne s'annule pas (il remet winsock et IP à zéro, un redémarrage est nécessaire).",
+        "en": "Repairing the network cannot be undone (it resets winsock and IP, a restart is needed)."
+      }
     },
     {
       "id": "dns-benchmark",
@@ -41,15 +46,16 @@
         "en": "Compare DNS servers"
       },
       "desc": {
-        "fr": "Cloudflare, Google, Quad9, AdGuard, ta box : moyenne, min-max et verdict",
-        "en": "Cloudflare, Google, Quad9, AdGuard, your router: average, min-max and verdict"
+        "fr": "Cloudflare, Google, Quad9, AdGuard, ta box : moyenne, min-max et verdict (~20 s)",
+        "en": "Cloudflare, Google, Quad9, AdGuard, your router: average, min-max and verdict (~20 s)"
       },
-      "kind": "action",
+      "kind": "list",
       "group": "dns",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-DnsBench"
     },
     {
       "id": "doh-check",
@@ -58,49 +64,36 @@
         "en": "Encrypted DNS (DoH)"
       },
       "desc": {
-        "fr": "Vérifie si tes requêtes DNS sont chiffrées",
-        "en": "Checks whether your DNS queries are encrypted"
+        "fr": "Les requêtes DNS de ce PC passent-elles chiffrées ? Teste aussi que le DoH de Cloudflare répond",
+        "en": "Are this PC's DNS queries encrypted? Also tests that Cloudflare DoH answers"
       },
       "kind": "check",
       "group": "dns",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-DohCheck"
     },
     {
       "id": "dns-fastest",
       "title": {
-        "fr": "Utiliser le plus rapide",
-        "en": "Use the fastest"
+        "fr": "Utiliser le DNS le plus rapide",
+        "en": "Use the fastest DNS"
       },
       "desc": {
-        "fr": "Applique le meilleur DNS du test",
-        "en": "Applies the best DNS from the test"
+        "fr": "Mesure Cloudflare, Google et Quad9 puis règle le meilleur sur ta connexion (AdGuard exclu : il filtre des sites). Annuler remet l'ancien réglage",
+        "en": "Times Cloudflare, Google and Quad9, then sets the best on your connection (AdGuard left out: it filters sites). Undo restores the old setting"
       },
-      "kind": "action",
+      "kind": "toggle",
       "group": "dns",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
-    },
-    {
-      "id": "dns-router",
-      "title": {
-        "fr": "Revenir au DNS de la box",
-        "en": "Back to router DNS"
-      },
-      "desc": {
-        "fr": "Annule tout changement de DNS",
-        "en": "Reverts any DNS change"
-      },
-      "kind": "action",
-      "group": "dns",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-FastestState",
+      "apply": "Set-FastestDns",
+      "undo": "Restore-Dns"
     },
     {
       "id": "speed-test",
@@ -109,49 +102,36 @@
         "en": "Ping and speed"
       },
       "desc": {
-        "fr": "Test rapide de ta connexion",
-        "en": "Quick test of your connection"
+        "fr": "Ping vers Internet et vers ta box (moyenne, gigue, pertes) et débit de téléchargement (Cloudflare, ~12 s max)",
+        "en": "Ping to the Internet and your router (average, jitter, loss) and download speed (Cloudflare, 12 s max)"
       },
       "kind": "action",
       "group": "network",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "apply": "Invoke-SpeedTest"
     },
     {
       "id": "nic-power-saving",
       "title": {
         "fr": "Économie d'énergie de la carte réseau coupée",
-        "en": "NIC power saving off"
+        "en": "Network card power saving off"
       },
       "desc": {
-        "fr": "Évite les micro-coupures",
-        "en": "Avoids tiny drops"
+        "fr": "Windows n'éteint plus la carte réseau pour économiser du courant (évite les micro-coupures). Prend effet au redémarrage",
+        "en": "Windows stops switching the network card off to save power (avoids tiny drops). Takes effect after a restart"
       },
       "kind": "toggle",
       "group": "network",
       "risk": "safe",
       "recommended": true,
-      "reboot": false,
-      "default": true
-    },
-    {
-      "id": "tip-ublock",
-      "title": {
-        "fr": "Astuce : uBlock Origin Lite",
-        "en": "Tip: uBlock Origin Lite"
-      },
-      "desc": {
-        "fr": "Mieux qu'un DNS bloqueur de pubs",
-        "en": "Better than an ad-blocking DNS"
-      },
-      "kind": "info",
-      "group": "network",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
+      "reboot": true,
+      "default": true,
+      "detect": "Get-NicPmState",
+      "apply": "Set-Regs @(Get-NicRegs $true)",
+      "undo": "Restore-Regs @(Get-NicRegs $false)"
     }
   ]
 }

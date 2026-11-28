@@ -22,7 +22,6 @@
   "rebootNow": "Redémarrer maintenant",
   "rebootLater": "Plus tard",
   "homeSub": "Vue d'ensemble de ton PC.",
-  "moduleStatus": "{n} analysé(s)",
   "notScanned": "pas encore analysé",
   "toFree": "{size} à libérer",
   "preview": "Aperçu navigateur : données d'exemple, rien n'est modifié.",
@@ -36,5 +35,9 @@
   "movedBin": "{n} éléments mis à la corbeille, {f} ignorés (utilisés ou trop longs)",
   "cleaned": "{n} éléments traités, {f} ignorés (utilisés, trop longs ou refusés)",
   "showFailed": "Voir les ignorés",
-  "scanItemFirst": "Analyse d'abord : {name}"
+  "scanItemFirst": "Analyse d'abord : {name}",
+  "analyzeAll": "Tout analyser",
+  "points": "{n} point(s) à voir",
+  "toEnable": "{n} réglage(s) conseillé(s)",
+  "allGood": "tout va bien"
 }

@@ -51,7 +51,7 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "$m=Get-CimInstance Win32_PhysicalMemory | Select-Object -First 1; @{text=('{0} / {1} MT/s' -f $m.ConfiguredClockSpeed,$m.Speed); ok=($m.ConfiguredClockSpeed -ge $m.Speed)} | ConvertTo-Json -Compress"
+      "detect": "Get-RamSpeed"
     },
     {
       "id": "rebar",
@@ -60,32 +60,34 @@
         "en": "Resizable BAR"
       },
       "desc": {
-        "fr": "Souvent coupé dans le BIOS : le plus gros gain de FPS réel",
-        "en": "Often off in BIOS: the biggest real FPS gain"
+        "fr": "Souvent coupé dans le BIOS : le plus gros gain de FPS réel (carte NVIDIA)",
+        "en": "Often off in BIOS: the biggest real FPS gain (NVIDIA card)"
       },
       "kind": "check",
       "group": "checks",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-RebarState"
     },
     {
       "id": "ssd-state",
       "title": {
-        "fr": "État du SSD",
-        "en": "SSD state"
+        "fr": "Santé des disques",
+        "en": "Disk health"
       },
       "desc": {
-        "fr": "Usure et santé",
-        "en": "Wear and health"
+        "fr": "État, usure, température et heures de marche de chaque disque",
+        "en": "Health, wear, temperature and power-on hours of each disk"
       },
-      "kind": "check",
+      "kind": "list",
       "group": "checks",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-DiskHealth"
     },
     {
       "id": "battery-wear",
@@ -94,32 +96,34 @@
         "en": "Battery wear"
       },
       "desc": {
-        "fr": "Rapport powercfg",
-        "en": "powercfg report"
+        "fr": "Capacité actuelle comparée à celle d'origine (rapport powercfg, portables seulement)",
+        "en": "Current capacity versus the original one (powercfg report, laptops only)"
       },
       "kind": "check",
       "group": "checks",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-BatteryWear"
     },
     {
       "id": "temperatures",
       "title": {
-        "fr": "Températures et bridage",
-        "en": "Temperatures and throttling"
+        "fr": "Températures",
+        "en": "Temperatures"
       },
       "desc": {
-        "fr": "Détecte la surchauffe",
-        "en": "Detects overheating"
+        "fr": "Carte mère et carte graphique NVIDIA, avec bridage thermique de la carte graphique (ce que Windows laisse lire)",
+        "en": "Motherboard and NVIDIA graphics card, with the card's thermal throttling (what Windows lets us read)"
       },
       "kind": "check",
       "group": "checks",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-Temps"
     },
     {
       "id": "devices-error",
@@ -128,15 +132,16 @@
         "en": "Devices in error"
       },
       "desc": {
-        "fr": "Dans le Gestionnaire de périphériques",
-        "en": "In Device Manager"
+        "fr": "Périphériques signalés en erreur dans le Gestionnaire de périphériques",
+        "en": "Devices flagged in error in Device Manager"
       },
-      "kind": "check",
+      "kind": "list",
       "group": "checks",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-DevicesInError"
     },
     {
       "id": "hdd-system",
@@ -145,15 +150,16 @@
         "en": "HDD as system disk"
       },
       "desc": {
-        "fr": "Un SSD serait bien plus rapide",
-        "en": "An SSD would be far faster"
+        "fr": "Windows sur un disque dur : un SSD serait bien plus rapide (visible seulement dans ce cas)",
+        "en": "Windows on a hard disk: an SSD would be far faster (shown only in that case)"
       },
       "kind": "check",
       "group": "checks",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-HddSystem"
     },
     {
       "id": "inactive-devices",
@@ -162,15 +168,22 @@
         "en": "Inactive devices"
       },
       "desc": {
-        "fr": "Anciens périphériques (pnputil /remove-device)",
-        "en": "Old devices (pnputil /remove-device)"
+        "fr": "Anciens périphériques que Windows se rappelle (USB, disques, cartes réseau...). Coche ceux à oublier",
+        "en": "Old devices Windows still remembers (USB, disks, network cards...). Tick the ones to forget"
       },
-      "kind": "clean",
+      "kind": "list",
       "group": "checks",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "detect": "Get-InactiveRows",
+      "apply": "Remove-InactivePicked",
+      "irreversible": {
+        "fr": "Oublier un périphérique ne s'annule pas ({names}) : Windows le réinstalle tout seul au prochain branchement.",
+        "en": "Forgetting a device cannot be undone ({names}): Windows reinstalls it by itself when it is plugged in again."
+      }
     },
     {
       "id": "boot-time",
@@ -179,15 +192,16 @@
         "en": "Boot time"
       },
       "desc": {
-        "fr": "Mesuré avant et après",
-        "en": "Measured before and after"
+        "fr": "Durée du dernier démarrage, comparée à la première mesure",
+        "en": "Duration of the last boot, compared with the first measure"
       },
       "kind": "check",
       "group": "measures",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-BootMeasure"
     },
     {
       "id": "timer-latency",
@@ -196,15 +210,16 @@
         "en": "Timer latency"
       },
       "desc": {
-        "fr": "Mesuré avant et après",
-        "en": "Measured before and after"
+        "fr": "Résolution du timer de Windows en ce moment (plus bas = plus précis), comparée à la première mesure",
+        "en": "Windows timer resolution right now (lower = more precise), compared with the first measure"
       },
       "kind": "check",
       "group": "measures",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-TimerMeasure"
     },
     {
       "id": "ram-in-use",
@@ -213,15 +228,16 @@
         "en": "RAM in use"
       },
       "desc": {
-        "fr": "Mesuré avant et après",
-        "en": "Measured before and after"
+        "fr": "Mémoire utilisée en ce moment, comparée à la première mesure",
+        "en": "Memory in use right now, compared with the first measure"
       },
       "kind": "check",
       "group": "measures",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Get-RamMeasure"
     }
   ]
 }

@@ -180,23 +180,6 @@
       "default": false
     },
     {
-      "id": "dism-cleanup",
-      "title": {
-        "fr": "Nettoyage des composants Windows",
-        "en": "Windows component cleanup"
-      },
-      "desc": {
-        "fr": "DISM : anciennes versions de composants (long)",
-        "en": "DISM: old component versions (slow)"
-      },
-      "kind": "clean",
-      "group": "safe",
-      "risk": "safe",
-      "recommended": true,
-      "reboot": false,
-      "default": true
-    },
-    {
       "id": "restore-point-cap",
       "title": {
         "fr": "Limiter les points de restauration",

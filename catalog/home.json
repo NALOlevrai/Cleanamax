@@ -38,15 +38,16 @@
         "en": "Freed since the start"
       },
       "desc": {
-        "fr": "Total de tout ce que Cleanamax a nettoyé",
-        "en": "Total of everything Cleanamax cleaned"
+        "fr": "Total de ce que les nettoyages de Cleanamax ont libéré (corbeille ou suppression)",
+        "en": "Total of what Cleanamax cleanups freed (Recycle Bin or deletion)"
       },
-      "kind": "info",
+      "kind": "check",
       "group": "summary",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Freed"
     }
   ]
 }

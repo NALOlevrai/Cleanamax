@@ -22,7 +22,6 @@
   "rebootNow": "Reboot now",
   "rebootLater": "Later",
   "homeSub": "Overview of your PC.",
-  "moduleStatus": "{n} analyzed",
   "notScanned": "not analyzed yet",
   "toFree": "{size} to free",
   "preview": "Browser preview: sample data, nothing is changed.",
@@ -36,5 +35,9 @@
   "movedBin": "{n} items moved to the Recycle Bin, {f} skipped (in use or too long)",
   "cleaned": "{n} items done, {f} skipped (in use, too long or refused)",
   "showFailed": "Show skipped",
-  "scanItemFirst": "Analyse first: {name}"
+  "scanItemFirst": "Analyse first: {name}",
+  "analyzeAll": "Analyze everything",
+  "points": "{n} point(s) to look at",
+  "toEnable": "{n} recommended setting(s)",
+  "allGood": "all good"
 }

@@ -96,7 +96,11 @@ async function execute(list) {
     st.progress = { title: L(i.title), start: Date.now(), done: done.length, total: list.length, key: 'applying' }; renderBar();
     const r = await backend.run(i, field, rows).catch((e) => ({ code: -1, stderr: String(e) }));
     if (r.code !== 0) { toast(/scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : t('failed', { name: L(i.title) })); break; }
-    try { const o = JSON.parse(r.stdout); if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] }); } catch { /* toggles print nothing */ }
+    try {
+      const o = JSON.parse(r.stdout);
+      if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] });
+      if (o.note) st.res[i.id] = { ...st.res[i.id], note: o.note }; // actions (speed test, sfc...) show their result under the row
+    } catch { /* toggles print nothing */ }
     // Journal entry: how to revert this change later.
     await backend.journal(i.id, i[opposite(field)] ? opposite(field) : null);
     done.push({ i, field });
@@ -198,7 +202,9 @@ function listRows(i) {
       return `<div class="row lrow">${i.pick === 'check' ? ctl : ''}<div class="txt"><div class="title">${name}</div><div class="desc" title="${esc(r.sub ?? '')}">${esc(r.sub ?? '')}</div></div>${i.pick === 'switch' ? ctl : ''}</div>`;
     }).join('');
   }
-  return (st.res[i.id]?.rows ?? []).map((r, n) => `<div class="row lrow"><div class="txt p" title="${esc(r.path)}">${esc(r.path)}</div><span class="val">${fmt(r.bytes)}</span><button class="btn" data-reveal="${i.id}" data-n="${n}">${t('open')}</button></div>`).join('');
+  return (st.res[i.id]?.rows ?? []).map((r, n) => r.label !== undefined // read-only text rows {label, value, ok}
+    ? `<div class="row lrow"><div class="txt p" title="${esc(r.label)}">${esc(r.label)}</div><span class="val${r.ok === true ? ' ok' : r.ok === false ? ' warn' : ''}">${esc(r.value ?? '')}</span></div>`
+    : `<div class="row lrow"><div class="txt p" title="${esc(r.path)}">${esc(r.path)}</div><span class="val">${fmt(r.bytes)}</span><button class="btn" data-reveal="${i.id}" data-n="${n}">${t('open')}</button></div>`).join('');
 }
 
 function row(i) {
@@ -228,7 +234,10 @@ function homeModules() {
   const rows = st.mods.filter((m) => m.id !== 'home').map((m) => {
     const items = m.items.filter((i) => st.res[i.id] && !st.res[i.id].hidden);
     const free = items.filter((i) => i.kind === 'clean').reduce((s, i) => s + (st.res[i.id].bytes || 0), 0);
-    const status = st.scanned[m.id] ? [t('moduleStatus', { n: items.length }), free ? t('toFree', { size: fmt(free) }) : ''].filter(Boolean).join(' · ') : t('notScanned');
+    const warn = items.filter((i) => st.res[i.id].ok === false).length; // checks shown orange
+    const todo = items.filter((i) => i.kind === 'toggle' && i.recommended && st.res[i.id].state === false).length; // recommended settings still off
+    const parts = [free ? t('toFree', { size: fmt(free) }) : '', warn ? t('points', { n: warn }) : '', todo ? t('toEnable', { n: todo }) : ''].filter(Boolean);
+    const status = st.scanned[m.id] ? (parts.join(' · ') || t('allGood')) : t('notScanned');
     return `<button class="row nav" style="width:100%;height:auto;min-height:46px;padding:6px 14px;border-radius:0" data-nav="${m.id}">${svg(m.icon)}<span class="txt"><span>${esc(L(m.title))}</span></span><span class="val">${esc(status)}</span></button>`;
   });
   return `<section><div class="panel">${rows.join('')}</div></section>`;
@@ -253,7 +262,7 @@ function renderBar() {
   const info = p ? t(p.key, { name: p.title, s: Math.floor((Date.now() - p.start) / 1000) }) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
   const pct = p ? Math.round((p.done / p.total) * 100) : 0;
   $('bar').innerHTML = `${p ? `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` : ''}<span class="info">${esc(info)}</span>
-    <div class="btns"><button class="btn" data-act="scan"${st.busy ? ' disabled' : ''}>${st.busy ? t('analyzing') : t('analyze')}</button>
+    <div class="btns"><button class="btn" data-act="scan"${st.busy ? ' disabled' : ''}>${st.busy ? t('analyzing') : t(st.cur === 'home' ? 'analyzeAll' : 'analyze')}</button>
     <button class="btn primary" data-act="apply"${st.busy || !n ? ' disabled' : ''}>${t('apply')}</button></div>`;
 }
 
@@ -267,7 +276,8 @@ document.addEventListener('click', async (e) => {
   else if (toggle) { st.sel[toggle] = !st.sel[toggle]; render(); }
   else if (run) {
     const i = st.items[run];
-    if (i) i.url ? backend.openUrl(i.url) : execute([{ i, field: 'apply' }]);
+    if (i?.url) backend.openUrl(i.url);
+    else if (i && (!i.irreversible || await confirmDialog([{ i, field: 'apply' }]))) execute([{ i, field: 'apply' }]);
   } else if (act === 'scan') scan();
   else if (act === 'apply') { const list = pending(); if (list.length && await confirmDialog(list)) execute(list); }
   else if (act === 'later') { st.reboot = false; render(); }

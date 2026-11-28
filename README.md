@@ -52,14 +52,16 @@ Optional `bin: true` when apply sends to the Recycle Bin. Fields: `id` (unique, 
 | `toggle` | switch | `apply` (turn on) and `undo` (turn off); `detect` returns `{"state":true}` |
 | `clean` | checkbox + size | `apply`; `detect` returns `{"bytes":123,"count":4}` |
 | `check` | read-only value | `detect` returns `{"text":"..."}` or `{"bytes":123}`, plus optional `"ok":true/false` (green/orange) |
-| `action` | "Run" button | `apply` (or `url` to open an https link) |
-| `list` | rows "path · size" + "Ouvrir" button | `detect` returns `{"rows":[{"path","bytes"}]}`, read-only (no `apply`) |
+| `action` | "Run" button | `apply` (or `url` to open an https link). `apply` may print `{"note":"..."}`: shown under the row. `irreversible` (fr + en) makes the button ask for a confirmation first |
+| `list` | rows "path · size" + "Ouvrir" button | `detect` returns `{"rows":[{"path","bytes"}]}`, read-only (no `apply`). Rows `{"label","value","ok"}` give plain text rows instead (DNS benchmark, disk health), plus an optional header `text`/`ok` |
 | `list` + `pick` | a switch (`"switch"`) or checkbox (`"check"`) per row | `detect` returns `{"rows":[{"key","label","sub","state"|"checked"}]}`, plus `apply` (and `undo` for `switch`). See below |
 | `info` | plain text | nothing |
 
 Pick lists (startup entries, bloatware, registry leftovers): `key` is an opaque string (fields joined by a tab) that only the scripts read. Rust remembers the keys of the last detect and the UI sends row numbers; Rust hands the picked keys to the script as `$AnalysedHex` (`Get-PickedKeys`). `apply`/`undo` print `{"moved":N,"failed":[{path,reason}],"prev":[...]}`; an `undo` with no rows (the "Annuler" toast) works from the journal `prev`. For `switch` lists, switching a row off runs `apply`, back on runs `undo`. Optional `irreversible` (fr + en, `{names}`) replaces the generic "no undo" line in the confirmation. Helpers in `prelude.ps1`: `Write-ListRows`, `Get-Targets`, `Invoke-Each`, `Invoke-Row` (dry-run aware).
 
 A `toggle` detect may also return `"note":"..."` (grey line under the row, e.g. current refresh rate) or `{"hidden":true}` (not relevant on this PC: no such GPU, service or setting, the row disappears). `prelude.ps1` has the helpers for settings (`Set-Regs` / `Restore-Regs`, power plans, services, displays); every write goes through `Invoke-Change`, which only prints `[dry] ...` when `CM_DRYRUN=1` (`run-item.mjs --dry`).
+
+A `clean` apply may print `"bytes":N` (size of what it removed): Rust adds it to the total in `%APPDATA%Cleanamaxreed.json` (the "freed since the start" counter on Home). Measures (`boot-time`, `timer-latency`, `ram-in-use`) keep their first value in `%APPDATA%Cleanamaxaseline.json` and show the gap later.
 
 A `clean` detect may also return `"paths":[...]` (folders listed under the row) and `"skipped":[...]` (apps left alone because they run). Helpers from `prelude.ps1` do the usual work: `Write-Stats (Get-DevCaches)` for detect, `Remove-AllToBin (Get-DevCaches)` for apply.
 
@@ -92,7 +94,8 @@ New module: add `catalog/<id>.json` (`id` = file name, `icon` = inner SVG markup
 
 - Nothing runs at startup. Detect scripts run only on "Analyser".
 - Admin: the release exe has a `requireAdministrator` manifest (`src-tauri/admin-manifest.xml`, applied in `build.rs` for release only), so Windows asks UAC at launch and HKLM / services / powercfg items work. `npm run dev` (debug) stays unelevated: those items fail there unless the terminal is run as administrator. Elevation assumes the signed-in user is the admin (same HKCU).
-- Not built yet: journal screen, "freed since the start" counter, settings export/import, restore point before cleaning.
+- Not built yet: journal screen, settings export/import, restore point before cleaning.
+- Some Health reads need admin (disk wear counters, the boot-time event log): they come back empty or hidden in an unelevated `npm run dev`.
 
 ## License
 

@@ -26,15 +26,16 @@ function Write-Stats($Paths) {
   $o | ConvertTo-Json -Compress -Depth 3
 }
 # apply for "bin" items: send every analysed folder ($AnalysedHex, set by Rust from the last detect) to the Recycle Bin.
-# One failure never stops the others. Output: {moved:N, failed:[{path,reason}]}
+# One failure never stops the others. Output: {moved:N, bytes:N (size of what moved, for the freed counter), failed:[{path,reason}]}
 function Remove-AllToBin {
   if ($null -eq $AnalysedHex) { throw 'scan first' }
+  Use-Cm
   $text = ConvertFrom-Hex $AnalysedHex
-  $moved = 0; $failed = @()
+  $moved = 0; $bytes = 0; $failed = @()
   foreach ($p in ($text -split "`n" | Where-Object { $_ })) {
-    try { Remove-ToBin $p; $moved++ } catch { $failed += @{ path = $p; reason = $_.Exception.Message } }
+    try { $sz = if (Test-Path -LiteralPath $p) { [Cm]::Size($p)[0] } else { 0 }; Remove-ToBin $p; $moved++; $bytes += $sz } catch { $failed += @{ path = $p; reason = $_.Exception.Message } }
   }
-  @{ moved = $moved; failed = $failed } | ConvertTo-Json -Compress -Depth 3
+  @{ moved = $moved; bytes = [int64]$bytes; failed = $failed } | ConvertTo-Json -Compress -Depth 3
 }
 
 # detect output for list items: {rows:[{path,bytes}],bytes,count}, biggest first.
@@ -57,7 +58,7 @@ function Invoke-TempClean([bool]$Delete) {
   }
   $failed = New-Object 'System.Collections.Generic.List[string]'
   $t = [Cm]::Old($env:TEMP, (Get-Date).AddHours(-24), [string[]]$skip, $Delete, $failed)
-  if ($Delete) { @{ moved = $t[1]; ignored = $t[2]; failed = @($failed | ForEach-Object { @{ path = $_; reason = 'in use' } }) } | ConvertTo-Json -Compress -Depth 3 }
+  if ($Delete) { @{ moved = $t[1]; bytes = $t[0]; ignored = $t[2]; failed = @($failed | ForEach-Object { @{ path = $_; reason = 'in use' } }) } | ConvertTo-Json -Compress -Depth 3 }
   else { @{ bytes = $t[0]; count = $t[1]; skipped = $skipped } | ConvertTo-Json -Compress }
 }
 
@@ -553,3 +554,365 @@ function Remove-ShortcutsPicked {
     Invoke-Row "Recycle Bin: $k" { Remove-ToBin $k }
   })
 }
+
+# ---------- Connection, health, repair, home ----------
+function Write-Json($O) { $O | ConvertTo-Json -Compress -Depth 6 }
+function Test-Admin { ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+function Test-Ip4([string]$S) { $ip = $null; [ipaddress]::TryParse($S, [ref]$ip) -and $ip.AddressFamily -eq 'InterNetwork' }
+# Check/list detect output. $Ok = $null: neutral colour.
+function Write-Info([string]$Text, $Ok, $Note, $Rows) {
+  $o = @{ text = $Text }
+  if ($null -ne $Ok) { $o.ok = [bool]$Ok }
+  if ($Note) { $o.note = $Note }
+  if ($null -ne $Rows) { $o.rows = @($Rows) }
+  Write-Json $o
+}
+function Write-Hidden { '{"hidden":true}' }
+
+# ----- DNS -----
+# ips = primary + secondary of the provider (what "use the fastest" sets); bench = how many of them are timed; auto = may be picked automatically
+# (AdGuard filters sites, so it is only timed).
+$DnsProv = @(
+  @{ n = 'Cloudflare'; ips = @('1.1.1.1', '1.0.0.1'); bench = 2; auto = $true },
+  @{ n = 'Google'; ips = @('8.8.8.8', '8.8.4.4'); bench = 2; auto = $true },
+  @{ n = 'Quad9'; ips = @('9.9.9.9', '149.112.112.112'); bench = 1; auto = $true },
+  @{ n = 'AdGuard'; ips = @('94.140.14.14', '94.140.15.15'); bench = 1; auto = $false }
+)
+# Physical adapters that are up and have an IPv4 default gateway (the "active" ones).
+function Get-Nics {
+  $phys = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.ifIndex })
+  @(Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway -and ($phys -contains $_.InterfaceIndex) })
+}
+function Get-NicDns($Nic) { @(Get-DnsClientServerAddress -InterfaceIndex $Nic.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses }) }
+# Servers set by hand on the adapter (empty = automatic, from the router).
+function Get-NicStatic($Nic) {
+  $v = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($Nic.NetAdapter.InterfaceGuid)" -ErrorAction SilentlyContinue).NameServer
+  @($v -split '[,\s]+' | Where-Object { $_ })
+}
+
+# Times every server (3 rounds x 5 domains, one background job per server so a blocked one cannot hold the others, 20 s at most).
+# Returns hashtables {label, ip, prov, auto, primary, n (answers of 15), avg, min, max, verdict}.
+function Get-DnsBench {
+  $t = @(); $known = @()
+  foreach ($p in $DnsProv) {
+    $known += $p.ips
+    for ($k = 0; $k -lt $p.bench; $k++) { $t += @{ label = "$($p.n) $($p.ips[$k])"; ip = $p.ips[$k]; prov = $p.n; auto = $p.auto; primary = ($k -eq 0) } }
+  }
+  foreach ($nic in Get-Nics) { foreach ($ip in Get-NicDns $nic) {
+    $x = $t | Where-Object { $_.ip -eq $ip } | Select-Object -First 1
+    if ($x) { if ($x.label -notlike '*(*') { $x.label += T ' (actuel)' ' (current)' } } else { $t += @{ label = (T 'Actuel ' 'Current ') + $ip; ip = $ip; prov = ''; auto = $false; primary = $false } }
+  } }
+  $doms = 'google.com', 'wikipedia.org', 'amazon.com', 'github.com', 'microsoft.com'
+  $jobs = @{}
+  foreach ($x in $t) {
+    $jobs[$x.ip] = Start-Job -ArgumentList $x.ip, $doms -ScriptBlock { param($ip, $doms)
+      foreach ($r in 1..3) { foreach ($d in $doms) {
+        $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = $true
+        try { Resolve-DnsName $d -Server $ip -Type A -DnsOnly -NoHostsFile -ErrorAction Stop | Out-Null } catch { $ok = $false }
+        if ($ok) { [double]$sw.Elapsed.TotalMilliseconds } else { [double]-1 }
+      } } }
+  }
+  Wait-Job @($jobs.Values) -Timeout 20 | Out-Null
+  foreach ($x in $t) {
+    $j = $jobs[$x.ip]
+    $ok = @(Receive-Job $j -ErrorAction SilentlyContinue | Where-Object { $_ -ge 0 }) # a job still running gives what it measured so far
+    Stop-Job $j; Remove-Job $j -Force
+    $x.n = $ok.Count
+    if ($ok.Count) { $m = $ok | Measure-Object -Average -Minimum -Maximum; $x.avg = $m.Average; $x.min = $m.Minimum; $x.max = $m.Maximum }
+  }
+  $live = @($t | Where-Object { $_.n -ge 8 })
+  $best = if ($live) { ($live | Sort-Object { $_.avg } | Select-Object -First 1).avg }
+  foreach ($x in $t) {
+    $x.verdict = if ($x.n -lt 8) { T 'Bloqu\u00e9' 'Blocked' } elseif ($x.avg -le $best) { T 'Le plus rapide' 'Fastest' } elseif ($x.avg -gt [math]::Max(2 * $best, $best + 30)) { T 'Lent ici' 'Slow here' } else { 'Stable' }
+  }
+  $t
+}
+# dns-benchmark detect (list, read-only).
+function Write-DnsBench {
+  $rows = @(Get-DnsBench | ForEach-Object {
+    $v = if ($_.n -ge 1) { '{0:N0} ms ({1:N0}-{2:N0})' -f $_.avg, $_.min, $_.max } else { '-' }
+    if ($_.n -lt 15) { $v += " $Dot " + ((T '{0} r\u00e9ponses sur 15' '{0} answers out of 15') -f $_.n) }
+    @{ label = $_.label; value = "$v $Dot $($_.verdict)"; ok = $(if ($_.verdict -in 'Stable', 'Fastest', 'Le plus rapide') { $true } else { $false }) }
+  })
+  Write-Info (T 'Test sur 15 requ\u00eates par serveur' '15 queries per server') $null $null $rows
+}
+
+# doh-check detect: is the DNS the PC uses registered for encryption in Windows, and can Cloudflare's DoH be reached.
+function Get-DohCheck {
+  $doh = @(Get-DnsClientDohServerAddress -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddress })
+  $used = $false
+  foreach ($n in Get-Nics) { foreach ($ip in Get-NicDns $n) { if ($doh -contains $ip) { $used = $true } } }
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  try {
+    $r = Invoke-RestMethod 'https://cloudflare-dns.com/dns-query?name=example.com&type=A' -Headers @{ accept = 'application/dns-json' } -TimeoutSec 8
+    $reach = if ($r.Status -eq 0 -and $r.Answer) { (T 'DoH Cloudflare joignable ({0:N0} ms)' 'Cloudflare DoH reachable ({0:N0} ms)') -f $sw.Elapsed.TotalMilliseconds } else { T 'DoH Cloudflare : r\u00e9ponse vide' 'Cloudflare DoH: empty answer' }
+  } catch { $reach = T 'DoH Cloudflare injoignable (bloqu\u00e9 ici ?)' 'Cloudflare DoH unreachable (blocked here?)' }
+  Write-Info $(if ($used) { T 'Chiffr\u00e9' 'Encrypted' } else { T 'Non chiffr\u00e9' 'Not encrypted' }) $used $reach
+}
+
+# dns-fastest detect: on = every active adapter uses servers set by hand that all belong to Cloudflare / Google / Quad9.
+function Get-FastestState {
+  $nics = @(Get-Nics); if (-not $nics) { return (Write-Hidden) }
+  $mine = @($DnsProv | Where-Object { $_.auto } | ForEach-Object { $_.ips })
+  $on = $true; $txt = @()
+  foreach ($n in $nics) {
+    $s = @(Get-NicStatic $n)
+    $txt += "$($n.InterfaceAlias): $((Get-NicDns $n) -join ', ') ($(if ($s) { T 'fixe' 'set by hand' } else { T 'automatique, via la box' 'automatic, from the router' }))"
+    if (-not $s -or @($s | Where-Object { $mine -notcontains $_ }).Count) { $on = $false }
+  }
+  Write-Json @{ state = $on; note = (T 'DNS actuel : ' 'Current DNS: ') + ($txt -join " $Dot ") }
+}
+# dns-fastest apply: time the servers, give the best provider's pair to every active adapter (IPv4). prev = what each adapter had.
+function Set-FastestDns {
+  $nics = @(Get-Nics); if (-not $nics) { [Console]::Error.WriteLine('no active adapter'); exit 1 }
+  $best = Get-DnsBench | Where-Object { $_.auto -and $_.primary -and $_.n -ge 12 } | Sort-Object { $_.avg } | Select-Object -First 1
+  if (-not $best) { [Console]::Error.WriteLine('no DNS answered well enough'); exit 1 }
+  $pair = ($DnsProv | Where-Object { $_.n -eq $best.prov }).ips
+  $prev = @()
+  foreach ($n in $nics) {
+    $prev += @{ guid = [string]$n.NetAdapter.InterfaceGuid; alias = $n.InterfaceAlias; servers = @(Get-NicStatic $n) }
+    Invoke-Change "DNS of $($n.InterfaceAlias): $($pair -join ', ')" { Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ServerAddresses $pair -ErrorAction Stop }
+  }
+  Invoke-Change 'flush DNS cache' { Clear-DnsClientCache }
+  Write-Json @{ prev = $prev }
+}
+# undo: back to what each adapter had (empty list = automatic). Only physical adapters, only valid IPv4 addresses (the journal is user-writable).
+# Without a journal entry: automatic on every active adapter.
+function Restore-Dns {
+  $todo = @()
+  if ($Prev -and $Prev.prev) {
+    $phys = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue)
+    foreach ($e in @($Prev.prev)) {
+      $a = $phys | Where-Object { [string]$_.InterfaceGuid -eq [string]$e.guid } | Select-Object -First 1
+      if ($a) { $todo += @{ idx = $a.ifIndex; servers = @(@($e.servers) | Where-Object { Test-Ip4 $_ }) } }
+    }
+  } else { foreach ($n in Get-Nics) { $todo += @{ idx = $n.InterfaceIndex; servers = @() } } }
+  foreach ($t in $todo) {
+    Invoke-Change "DNS of adapter $($t.idx): $(if ($t.servers.Count) { $t.servers -join ', ' } else { 'automatic' })" {
+      if ($t.servers.Count) { Set-DnsClientServerAddress -InterfaceIndex $t.idx -ServerAddresses $t.servers -ErrorAction Stop } else { Set-DnsClientServerAddress -InterfaceIndex $t.idx -ResetServerAddresses -ErrorAction Stop }
+    }
+  }
+  Invoke-Change 'flush DNS cache' { Clear-DnsClientCache }
+}
+
+# ----- Network repair, ping and speed -----
+function Repair-Network {
+  foreach ($c in @(@('ipconfig', '/flushdns'), @('netsh', 'winsock', 'reset'), @('netsh', 'int', 'ip', 'reset'))) {
+    Invoke-Change ($c -join ' ') { & $c[0] $c[1..($c.Count - 1)] | Out-Null; if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" } }
+  }
+  Write-Json @{ note = T 'R\u00e9seau r\u00e9initialis\u00e9 : red\u00e9marre pour finir.' 'Network reset: restart to finish.' }
+}
+function Get-PingStat([string]$Ip) {
+  $r = @(Test-Connection -ComputerName $Ip -Count 6 -ErrorAction SilentlyContinue | ForEach-Object { [double]$_.ResponseTime })
+  if (-not $r) { return (T 'pas de r\u00e9ponse' 'no answer') }
+  $j = 0; if ($r.Count -gt 1) { $d = @(); for ($i = 1; $i -lt $r.Count; $i++) { $d += [math]::Abs($r[$i] - $r[$i - 1]) }; $j = ($d | Measure-Object -Average).Average }
+  '{0:N0} ms ({1} {2:N0} ms, {3:N0} % {4})' -f ($r | Measure-Object -Average).Average, (T 'gigue' 'jitter'), $j, (100 * (6 - $r.Count) / 6), (T 'perdus' 'lost')
+}
+# Download speed from Cloudflare's speed endpoint (fixed URL), 12 s at most.
+function Get-DownSpeed {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  try {
+    $rq = [Net.HttpWebRequest]::Create('https://speed.cloudflare.com/__down?bytes=25000000'); $rq.Timeout = 10000; $rq.UserAgent = 'Cleanamax'
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $rs = $rq.GetResponse(); $st = $rs.GetResponseStream()
+    $buf = New-Object byte[] 65536; $tot = 0
+    while ($sw.Elapsed.TotalSeconds -lt 12 -and ($n = $st.Read($buf, 0, $buf.Length)) -gt 0) { $tot += $n }
+    $rs.Close()
+    '{0:N0} Mbit/s' -f ($tot * 8 / 1e6 / $sw.Elapsed.TotalSeconds)
+  } catch { T '\u00e9chec' 'failed' }
+}
+function Invoke-SpeedTest {
+  $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
+  $parts = @("Internet (1.1.1.1) : $(Get-PingStat '1.1.1.1')")
+  if ($gw) { $parts += (T 'Box' 'Router') + " ($gw) : $(Get-PingStat $gw)" }
+  $parts += (T 'D\u00e9bit : ' 'Download: ') + (Get-DownSpeed)
+  Write-Json @{ note = $parts -join " $Dot " }
+}
+
+# ----- Network card power saving (the "allow the computer to turn off this device" box = PnPCapabilities bit 0x10) -----
+function Get-NicKeys {
+  $g = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.InterfaceGuid })
+  @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue |
+    Where-Object { $g -contains [string](Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue).NetCfgInstanceId } | ForEach-Object { $_.PSPath -replace '^.*::HKEY_LOCAL_MACHINE', 'HKLM:' })
+}
+function Get-NicPm { foreach ($k in Get-NicKeys) { $o = Get-RegVal $k 'PnPCapabilities'; [pscustomobject]@{ Key = $k; Val = $(if ($o) { [int]$o.v } else { 0 }) } } }
+# Regs of every adapter with the bit set ($Off) or cleared (the fallback of undo: Windows' default is "allowed").
+function Get-NicRegs([bool]$Off) {
+  foreach ($p in Get-NicPm) {
+    $v = if ($Off) { $p.Val -bor 0x18 } else { $p.Val -band (-bnot 0x18) }
+    , @($p.Key, 'PnPCapabilities', $(if ($v -eq 0) { $null } else { $v }), 'DWord')
+  }
+}
+function Get-NicPmState {
+  $p = @(Get-NicPm); if (-not $p) { return (Write-Hidden) }
+  Write-Json @{ state = (@($p | Where-Object { ($_.Val -band 0x10) -eq 0 }).Count -eq 0) }
+}
+
+# ----- Health -----
+function Get-DiskHealth {
+  $rows = @(); $bad = $false
+  foreach ($d in Get-PhysicalDisk -ErrorAction SilentlyContinue) {
+    $c = $d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+    $type = if ($d.MediaType -in 'SSD', 'HDD') { $d.MediaType } else { [string]$d.BusType }
+    $ok = ($d.HealthStatus -eq 'Healthy')
+    $v = @(switch ([string]$d.HealthStatus) { 'Healthy' { T 'Sain' 'Healthy' } 'Warning' { T '\u00c0 surveiller' 'Warning' } default { T 'Mauvais \u00e9tat' 'Unhealthy' } })
+    if ($c -and $null -ne $c.Wear) { $v += (T 'usure {0} %' '{0}% worn') -f $c.Wear; if ($c.Wear -ge 80) { $ok = $false } }
+    if ($c -and $null -ne $c.Temperature -and $c.Temperature -gt 0) { $v += "$($c.Temperature) $([char]0xB0)C"; if ($c.Temperature -ge 70) { $ok = $false } }
+    if ($c -and $null -ne $c.PowerOnHours) { $v += '{0:N0} h' -f $c.PowerOnHours }
+    if (-not $ok) { $bad = $true }
+    $rows += @{ label = "$($d.FriendlyName) ($type, $([math]::Round($d.Size / 1e9)) $(T 'Go' 'GB'))"; value = $v -join " $Dot "; ok = $ok }
+  }
+  if (-not $rows) { return (Write-Hidden) }
+  Write-Info $(if ($bad) { T '\u00c0 surveiller' 'Needs a look' } else { T 'Tout est sain' 'All healthy' }) (-not $bad) $null $rows
+}
+function Get-BatteryWear {
+  if (-not (Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)) { return (Write-Hidden) }
+  $f = Join-Path $env:TEMP "cleanamax-battery-$PID.xml"
+  try {
+    powercfg /batteryreport /xml /output $f | Out-Null
+    $b = @(([xml](Get-Content -LiteralPath $f -Raw)).BatteryReport.Batteries.Battery)[0]
+  } catch { return (Write-Hidden) } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+  $d = [double]$b.DesignCapacity; $full = [double]$b.FullChargeCapacity
+  if ($d -le 0 -or $full -le 0) { return (Write-Hidden) }
+  $w = [math]::Max(0, [math]::Round(100 - 100 * $full / $d))
+  Write-Info ((T 'Usure {0} % ({1:N0} / {2:N0} mWh)' '{0}% worn ({1:N0} / {2:N0} mWh)') -f $w, $full, $d) ($w -lt 30)
+}
+function Get-NvSmi { $c = Get-Command nvidia-smi -ErrorAction SilentlyContinue; if ($c) { $c.Source } }
+function Get-Temps {
+  $parts = @(); $ok = $true
+  # Motherboard thermal zone: many PCs report nothing or a fixed fake value, so only a plausible reading is shown.
+  $z = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | ForEach-Object { [math]::Round($_.CurrentTemperature / 10 - 273.15) } | Where-Object { $_ -ge 20 -and $_ -le 110 } | Select-Object -Unique)
+  if ($z.Count -gt 1 -or ($z.Count -eq 1 -and $z[0] -ne 27 -and $z[0] -ne 28)) { $parts += "$(T 'Carte m\u00e8re' 'Motherboard') $(($z | Measure-Object -Maximum).Maximum) $([char]0xB0)C"; if (($z | Measure-Object -Maximum).Maximum -ge 85) { $ok = $false } }
+  $nv = Get-NvSmi
+  if ($nv) {
+    $l = @(& $nv '--query-gpu=temperature.gpu,clocks_throttle_reasons.hw_thermal_slowdown,clocks_throttle_reasons.sw_thermal_slowdown' '--format=csv,noheader,nounits' 2>$null)[0]
+    $f = @("$l" -split ',\s*'); $t = 0.0
+    if ($f.Count -ge 3 -and [double]::TryParse($f[0], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$t)) {
+      $hot = ($f[1] -eq 'Active' -or $f[2] -eq 'Active')
+      $parts += "GPU $([math]::Round($t)) $([char]0xB0)C" + $(if ($hot) { ' ' + (T '(bridage thermique)' '(thermal throttling)') } else { '' })
+      if ($hot -or $t -ge 85) { $ok = $false }
+    }
+  }
+  if (-not $parts) { return (Write-Hidden) }
+  Write-Info ($parts -join " $Dot ") $ok
+}
+function Get-DevicesInError {
+  $rows = @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0' -ErrorAction SilentlyContinue | ForEach-Object { @{ label = [string]$_.Name; value = (T 'Code {0}' 'Code {0}') -f $_.ConfigManagerErrorCode; ok = $false } })
+  Write-Info $(if ($rows) { (T '{0} en erreur' '{0} in error') -f $rows.Count } else { T 'Aucun probl\u00e8me' 'No problem' }) (-not $rows) $null $rows
+}
+function Get-RebarState {
+  $nv = Get-NvSmi; if (-not $nv) { return (Write-Hidden) }
+  $out = (& $nv -q -d MEMORY 2>$null | Out-String)
+  if ($out -notmatch '(?s)BAR1 Memory Usage\s*Total\s*:\s*(\d+)\s*MiB') { return (Write-Hidden) }
+  $mib = [int]$matches[1] # 256 MiB = the old small window; anything bigger means Resizable BAR is on
+  if ($mib -gt 256) { Write-Info (T 'Activ\u00e9' 'On') $true }
+  else { Write-Info (T 'D\u00e9sactiv\u00e9' 'Off') $false (T 'Dans le BIOS : active Above 4G Decoding puis Resizable BAR (Re-Size BAR Support).' 'In the BIOS: turn on Above 4G Decoding, then Resizable BAR (Re-Size BAR Support).') }
+}
+function Get-RamSpeed {
+  $m = Get-CimInstance Win32_PhysicalMemory | Select-Object -First 1
+  $ok = ($m.ConfiguredClockSpeed -ge $m.Speed)
+  Write-Info ('{0} / {1} MT/s' -f $m.ConfiguredClockSpeed, $m.Speed) $ok $(if (-not $ok) { T 'Dans le BIOS : active XMP (Intel) ou EXPO (AMD) pour atteindre la vitesse annonc\u00e9e.' 'In the BIOS: turn on XMP (Intel) or EXPO (AMD) to reach the rated speed.' })
+}
+function Get-HddSystem {
+  $l = $env:SystemDrive.Substring(0, 1)
+  $m = try { (Get-Partition -DriveLetter $l -ErrorAction Stop | Get-Disk | Get-PhysicalDisk -ErrorAction Stop).MediaType } catch { $null }
+  if ($m -ne 'HDD') { return (Write-Hidden) }
+  Write-Info (T 'Oui : Windows est sur un disque dur' 'Yes: Windows is on a hard disk') $false
+}
+
+# Devices Windows still remembers but that are not plugged in. Only plain hardware classes, never software/root devices.
+$InactiveClasses = 'USB', 'WPD', 'DiskDrive', 'HIDClass', 'Net', 'Monitor', 'MEDIA', 'Bluetooth', 'CDROM', 'Keyboard', 'Mouse', 'Image', 'Ports'
+function Test-InactiveOk($D) { $D -and -not $D.Present -and ($InactiveClasses -contains $D.Class) -and $D.InstanceId -notlike 'ROOT\*' }
+function Get-InactiveRows {
+  $rows = @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { Test-InactiveOk $_ } | Sort-Object Class, FriendlyName | Select-Object -First 300 | ForEach-Object {
+    @{ key = [string]$_.InstanceId; label = $(if ($_.FriendlyName) { [string]$_.FriendlyName } else { [string]$_.InstanceId }); sub = "$($_.Class) $Dot $($_.InstanceId)"; checked = $false } })
+  Write-ListRows $rows
+}
+function Remove-InactivePicked {
+  Write-Each (Invoke-Each (Get-PickedKeys) { param($k)
+    $d = Get-PnpDevice -InstanceId $k -ErrorAction SilentlyContinue
+    if (-not (Test-InactiveOk $d)) { throw (T 'plus inactif ou pas dans la liste s\u00fbre' 'no longer inactive, or not in the safe list') }
+    Invoke-Row "pnputil /remove-device $k" { $o = & pnputil.exe /remove-device $k 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw $o.Trim() } }
+  })
+}
+
+# Measures with a baseline: the first value is kept in %APPDATA%\Cleanamax\baseline.json, later runs show the gap.
+function Write-Measure([string]$Key, [double]$Now, [string]$Unit, [int]$Dec) {
+  $file = "$env:APPDATA\Cleanamax\baseline.json"
+  $b = @{}
+  try { foreach ($p in (Get-Content -Raw -LiteralPath $file -ErrorAction Stop | ConvertFrom-Json).PSObject.Properties) { $b[$p.Name] = $p.Value } } catch { }
+  $o = @{ text = "{0} {1}" -f [math]::Round($Now, $Dec), $Unit }
+  if ($b.ContainsKey($Key)) {
+    $v = [double]$b[$Key].v; $d = $Now - $v
+    $o.note = (T 'Au d\u00e9part : {0} {1} (le {2}) {3} \u00e9cart {4}{5}' 'At the start: {0} {1} ({2}) {3} change {4}{5}') -f [math]::Round($v, $Dec), $Unit, $b[$Key].d, $Dot, $(if ($d -gt 0) { '+' } else { '' }), [math]::Round($d, $Dec)
+    $o.ok = ($Now -le $v * 1.1)
+  } else {
+    $b[$Key] = @{ v = $Now; d = (Get-Date -Format 'yyyy-MM-dd') }
+    New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+    $b | ConvertTo-Json -Compress -Depth 3 | Set-Content -LiteralPath $file -Encoding UTF8
+    $o.note = T 'Mesure de d\u00e9part enregistr\u00e9e : elle servira de comparaison.' 'Starting value saved: it will be the comparison.'
+  }
+  Write-Json $o
+}
+function Get-BootMeasure {
+  $e = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Diagnostics-Performance/Operational'; Id = 100 } -MaxEvents 1 -ErrorAction SilentlyContinue
+  if (-not $e) { return (Write-Hidden) }
+  $ms = ([xml]$e.ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq 'BootTime' } | ForEach-Object { $_.'#text' }
+  if (-not $ms) { return (Write-Hidden) }
+  Write-Measure 'boot' ([double]$ms / 1000) 's' 1
+}
+function Get-RamMeasure {
+  $o = Get-CimInstance Win32_OperatingSystem
+  Write-Measure 'ram' (($o.TotalVisibleMemorySize - $o.FreePhysicalMemory) / 1MB) (T 'Go' 'GB') 1
+}
+function Get-TimerMeasure { Use-Cm; Write-Measure 'timer' (([Hw]::Timer())[2] / 10000) 'ms' 2 }
+
+# ----- Repair -----
+# Run a native tool, print {note} = the last lines it wrote. $Utf16: sfc writes UTF-16. $Strict: a non-zero exit (except 3010 = restart needed) fails.
+function Invoke-Tool([string]$Exe, [string[]]$A, [switch]$Utf16, [switch]$Strict) {
+  if (-not $DryRun -and -not (Test-Admin)) { [Console]::Error.WriteLine('needs administrator'); exit 1 }
+  $script:ToolNote = ''
+  Invoke-Change "$Exe $($A -join ' ')" {
+    $old = [Console]::OutputEncoding
+    if ($Utf16) { [Console]::OutputEncoding = [Text.Encoding]::Unicode }
+    $o = (& $Exe @A 2>&1 | Out-String) -replace "`0", ''
+    $script:ToolCode = $LASTEXITCODE
+    [Console]::OutputEncoding = $old
+    $script:ToolNote = (@($o -split '[\r\n]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^\[?[=\s]*[\d.]+%' }) | Select-Object -Last 3) -join ' '
+    if ($Strict -and $script:ToolCode -notin 0, 3010) { throw "exit $($script:ToolCode) $($script:ToolNote)" }
+  }
+  Write-Json @{ note = $(if ($DryRun) { '(dry run)' } else { $script:ToolNote }) }
+}
+
+# winget: the upgrades available, parsed with the column starts of the header line (works in any language).
+function Get-WingetRows {
+  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return $null }
+  $lines = @(winget upgrade --accept-source-agreements 2>&1 | Out-String -Stream | ForEach-Object { ($_ -split "`r")[-1] })
+  if (-not $lines.Count) { return @() }
+  $dash = 0..($lines.Count - 1) | Where-Object { $lines[$_] -match '^-{5,}\s*$' } | Select-Object -First 1
+  if ($null -eq $dash -or $dash -lt 1) { return @() }
+  $cols = @([regex]::Matches($lines[$dash - 1], '\S+') | ForEach-Object { $_.Index })
+  if ($cols.Count -lt 4 -or $dash + 1 -ge $lines.Count) { return @() }
+  $cell = { param($l, $n) $a = $cols[$n]; $b = if ($n + 1 -lt $cols.Count) { $cols[$n + 1] } else { $l.Length }; if ($l.Length -le $a) { '' } else { $l.Substring($a, [math]::Min($b, $l.Length) - $a).Trim() } }
+  $rows = @()
+  foreach ($l in $lines[($dash + 1)..($lines.Count - 1)]) {
+    if (-not $l.Trim()) { break }
+    $id = & $cell $l 1
+    if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$') { continue } # footer lines
+    $src = if ($cols.Count -ge 5) { & $cell $l 4 } else { '' }
+    $rows += @{ key = "$id`t$src"; label = (& $cell $l 0); sub = "$(& $cell $l 2) -> $(& $cell $l 3) $Dot $id"; checked = $false }
+  }
+  $rows
+}
+function Write-WingetRows { $r = Get-WingetRows; if ($null -eq $r) { Write-Hidden } else { Write-ListRows $r } }
+function Update-WingetPicked {
+  Write-Each (Invoke-Each (Get-PickedKeys) { param($k)
+    $id, $src = $k -split "`t"
+    if ($id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$' -or ($src -and $src -notin 'winget', 'msstore')) { throw 'bad package id' }
+    $a = @('upgrade', '--id', $id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements'); if ($src) { $a += '--source', $src }
+    Invoke-Row "winget $($a -join ' ')" { $o = & winget @a 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw ($o -split '[\r\n]+' | Where-Object { $_.Trim() } | Select-Object -Last 1) } }
+  })
+}
+
+# ----- Home -----
+function Write-Freed { $b = 0; try { $b = [int64](Get-Content -Raw -LiteralPath "$env:APPDATA\Cleanamax\freed.json" -ErrorAction Stop | ConvertFrom-Json).bytes } catch { }; @{ bytes = $b } | ConvertTo-Json -Compress }

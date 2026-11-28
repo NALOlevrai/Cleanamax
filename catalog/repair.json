@@ -20,15 +20,20 @@
         "en": "Check Windows files"
       },
       "desc": {
-        "fr": "sfc /scannow",
-        "en": "sfc /scannow"
+        "fr": "sfc /scannow : vérifie et répare les fichiers système (10 à 20 min)",
+        "en": "sfc /scannow: checks and repairs system files (10 to 20 min)"
       },
       "kind": "action",
       "group": "tools",
       "risk": "safe",
       "recommended": false,
       "reboot": true,
-      "default": false
+      "default": false,
+      "apply": "Invoke-Tool \"$env:SystemRoot\\System32\\sfc.exe\" @(\"/scannow\") -Utf16",
+      "irreversible": {
+        "fr": "La vérification des fichiers Windows ne s'annule pas. Peut durer 10 à 20 minutes : la barre du bas compte les secondes.",
+        "en": "Checking Windows files cannot be undone. Can take 10 to 20 minutes: the bottom bar counts the seconds."
+      }
     },
     {
       "id": "dism-restore",
@@ -37,15 +42,42 @@
         "en": "Repair the Windows image"
       },
       "desc": {
-        "fr": "DISM /RestoreHealth",
-        "en": "DISM /RestoreHealth"
+        "fr": "DISM /RestoreHealth : répare l'image Windows (10 à 20 min, télécharge si besoin)",
+        "en": "DISM /RestoreHealth: repairs the Windows image (10 to 20 min, downloads if needed)"
       },
       "kind": "action",
       "group": "tools",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "apply": "Invoke-Tool \"$env:SystemRoot\\System32\\dism.exe\" @(\"/Online\",\"/Cleanup-Image\",\"/RestoreHealth\") -Strict",
+      "irreversible": {
+        "fr": "La réparation de l'image Windows ne s'annule pas. Peut durer 10 à 20 minutes : la barre du bas compte les secondes.",
+        "en": "Repairing the Windows image cannot be undone. Can take 10 to 20 minutes: the bottom bar counts the seconds."
+      }
+    },
+    {
+      "id": "dism-components",
+      "title": {
+        "fr": "Nettoyer les composants Windows",
+        "en": "Clean up Windows components"
+      },
+      "desc": {
+        "fr": "DISM /StartComponentCleanup : retire les anciennes versions des composants (long)",
+        "en": "DISM /StartComponentCleanup: removes old component versions (slow)"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "apply": "Invoke-Tool \"$env:SystemRoot\\System32\\dism.exe\" @(\"/Online\",\"/Cleanup-Image\",\"/StartComponentCleanup\") -Strict",
+      "irreversible": {
+        "fr": "Les anciennes versions retirées ne reviennent pas (les mises à jour Windows continuent de marcher). Peut durer 10 à 20 minutes : la barre du bas compte les secondes.",
+        "en": "The old versions removed do not come back (Windows updates keep working). Can take 10 to 20 minutes: the bottom bar counts the seconds."
+      }
     },
     {
       "id": "winget-upgrade",
@@ -54,32 +86,22 @@
         "en": "Update apps"
       },
       "desc": {
-        "fr": "winget upgrade --all",
-        "en": "winget upgrade --all"
+        "fr": "winget : la liste des mises à jour disponibles ; coche celles à installer (appli cachée si winget manque)",
+        "en": "winget: the available updates; tick the ones to install (hidden if winget is missing)"
       },
-      "kind": "action",
+      "kind": "list",
       "group": "tools",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
-    },
-    {
-      "id": "drivers-info",
-      "title": {
-        "fr": "Pilotes",
-        "en": "Drivers"
-      },
-      "desc": {
-        "fr": "Pas de mise à jour auto : ouvre l'appli du fabricant de ta carte graphique",
-        "en": "No auto-update: opens your GPU vendor app"
-      },
-      "kind": "info",
-      "group": "tools",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "detect": "Write-WingetRows",
+      "apply": "Update-WingetPicked",
+      "irreversible": {
+        "fr": "Une mise à jour d'appli ne s'annule pas ({names}).",
+        "en": "An app update cannot be undone ({names})."
+      }
     }
   ]
 }

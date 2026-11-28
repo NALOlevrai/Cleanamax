@@ -76,6 +76,13 @@ fn last_prev_hex(item_id: &str) -> Option<String> {
     (!prev.is_null()).then(|| serde_json::json!({ "prev": prev }).to_string().bytes().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Running total of what clean applies freed: the file content after adding the `bytes` of an apply output, None if it reports none.
+fn freed_after(old: Option<&str>, stdout: &str) -> Option<String> {
+    let add = serde_json::from_str::<serde_json::Value>(stdout).ok()?["bytes"].as_u64()?;
+    let total = old.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()).and_then(|v| v["bytes"].as_u64()).unwrap_or(0);
+    Some(serde_json::json!({ "bytes": total.saturating_add(add) }).to_string())
+}
+
 /// A folder a clean may touch: absolute local path (see reveal_ok), below a drive root, still existing.
 fn trash_ok(p: &str) -> bool { reveal_ok(p) && std::path::Path::new(p).components().count() > 2 }
 
@@ -128,6 +135,11 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
     if action == "apply" && res.code == 0 {
         if let Some(p) = serde_json::from_str::<serde_json::Value>(&res.stdout).ok().and_then(|v| v.get("prev").cloned()) {
             pending_prev().lock().unwrap().insert(item_id.clone(), p);
+        }
+    }
+    if action == "apply" && res.code == 0 && item["kind"] == "clean" {
+        if let Ok(file) = journal_file().map(|f| f.with_file_name("freed.json")) {
+            if let Some(new) = freed_after(fs::read_to_string(&file).ok().as_deref(), &res.stdout) { let _ = fs::write(file, new); }
         }
     }
     if (bin || pick) && action == "detect" && res.code == 0 {
@@ -253,6 +265,13 @@ mod tests {
         for m in catalog().unwrap() { for i in m["items"].as_array().unwrap() {
             if i["kind"] == "toggle" { assert_eq!(i["apply"].is_string(), i["undo"].is_string(), "{}", i["id"]); }
         } }
+    }
+    #[test]
+    fn freed_counter_adds_up() {
+        assert_eq!(freed_after(None, r#"{"moved":2,"bytes":1500}"#).as_deref(), Some(r#"{"bytes":1500}"#));
+        assert_eq!(freed_after(Some(r#"{"bytes":500}"#), r#"{"bytes":1500}"#).as_deref(), Some(r#"{"bytes":2000}"#));
+        assert_eq!(freed_after(Some("junk"), r#"{"bytes":7}"#).as_deref(), Some(r#"{"bytes":7}"#));
+        assert!(freed_after(Some(r#"{"bytes":5}"#), r#"{"moved":1}"#).is_none() && freed_after(None, "not json").is_none());
     }
     #[test]
     fn catalog_embedded() { assert!(find_item("game-mode").is_ok() && find_item("nope").is_err()); }
