@@ -84,10 +84,10 @@ async function scan(mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]]) {
   finally { clearInterval(tick); st.progress = null; st.slow.clear(); st.busy = false; render(); }
 }
 
-// What "Appliquer" would do: only analysed modules, only what differs from the detected state.
+// What "Appliquer" would do: this page (home: every page), only analysed modules, only what differs from the detected state.
 function pending() {
   const out = [];
-  for (const m of st.mods) {
+  for (const m of st.mods.filter((x) => st.cur === 'home' || x.id === st.cur)) {
     if (!st.scanned[m.id]) continue;
     for (const i of m.items) {
       if (soon(i) || st.res[i.id]?.hidden) continue;
@@ -466,16 +466,28 @@ function render() {
   renderBar();
 }
 
+// One big blue button for the next step: analyse, then clean / optimise / apply what is ticked (this page; home covers every analysed one).
+function barButtons(list, n, scanned) {
+  const btn = (act, label, cls = 'primary big') => `<button class="btn ${cls}" data-act="${act}"${st.busy ? ' disabled' : ''}>${label}</button>`;
+  if (st.busy) return btn('scan', t(st.progress?.key === 'applying' ? 'working' : 'analyzing'));
+  const again = t(scanned ? 'analyzeAgain' : st.cur === 'home' ? 'analyzeAll' : 'analyze');
+  if (!n) return btn('scan', again);
+  const clean = list.every((e) => e.i.kind === 'clean');
+  const bytes = clean ? list.reduce((s, e) => s + (st.res[e.i.id]?.bytes ?? 0), 0) : 0;
+  const label = clean ? t('clean') + (bytes > 0 ? ` ${fmt(bytes)}` : '') : `${t(list.every((e) => e.field === 'apply' && st.byId.performance?.items.includes(e.i)) ? 'optimize' : 'apply')} (${n})`;
+  return btn('scan', again, 'link') + btn('apply', label);
+}
+
 function renderBar() {
-  const n = pending().reduce((s, e) => s + (e.rows?.length ?? 1), 0);
+  const list = pending();
+  const n = list.reduce((s, e) => s + (e.rows?.length ?? 1), 0);
   const scanned = st.cur === 'home' ? st.mods.some((x) => st.scanned[x.id]) : st.scanned[st.cur];
   const p = st.busy && st.progress, d = p?.detail; // d = {text, pct} from a long script (which file, how far)
   const s = p ? Math.floor((Date.now() - p.start) / 1000) : 0;
   const info = p ? (d ? t('progressDetail', { name: p.title, text: d.text, s }) : t(p.key, { name: p.title, s })) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
   const pct = p ? Math.round(((p.done + (d ? d.pct / 100 : 0)) / p.total) * 100) : 0;
   $('bar').innerHTML = `${p ? `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` : ''}<span class="info">${esc(info)}</span>
-    <div class="btns"><button class="btn" data-act="scan"${st.busy ? ' disabled' : ''}>${st.busy ? t('analyzing') : t(st.cur === 'home' ? 'analyzeAll' : 'analyze')}</button>
-    <button class="btn primary" data-act="apply"${st.busy || !n ? ' disabled' : ''}>${t('apply')}</button></div>`;
+    <div class="btns">${barButtons(list, n, scanned)}</div>`;
 }
 
 document.addEventListener('click', async (e) => {
