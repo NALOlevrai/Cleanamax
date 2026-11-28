@@ -34,12 +34,12 @@
     {
       "id": "freed-total",
       "title": {
-        "fr": "Libéré depuis le début",
-        "en": "Freed since the start"
+        "fr": "Espace récupéré",
+        "en": "Space recovered"
       },
       "desc": {
-        "fr": "Total de ce que les nettoyages de Cleanamax ont libéré (corbeille ou suppression)",
-        "en": "Total of what Cleanamax cleanups freed (Recycle Bin or deletion)"
+        "fr": "Fichiers supprimés pour de bon depuis le début (la Corbeille ne compte pas)",
+        "en": "Files deleted for good since the start (moves to the Recycle Bin do not count)"
       },
       "kind": "check",
       "group": "summary",

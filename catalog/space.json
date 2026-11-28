@@ -92,7 +92,8 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Rows (Get-DevCacheSizes)",
-      "slow": true
+      "slow": true,
+      "advanced": true
     },
     {
       "id": "duplicates",
@@ -101,8 +102,8 @@
         "en": "Duplicates"
       },
       "desc": {
-        "fr": "Dans tes dossiers Documents, Bureau, Images, Vidéos, Musique, Téléchargements (+ de 4 Mo). Le plus récent de chaque groupe est gardé ; les copies cochées vont à la Corbeille",
-        "en": "In your Documents, Desktop, Pictures, Videos, Music and Downloads folders (4 MB+). The newest of each group is kept; ticked copies go to the Recycle Bin"
+        "fr": "Documents, Bureau, Images, Vidéos, Musique, Téléchargements (+ de 4 Mo). Dans chaque groupe une copie est gardée (hors Téléchargements si possible) ; coche les autres à envoyer à la Corbeille",
+        "en": "Documents, Desktop, Pictures, Videos, Music, Downloads (over 4 MB). One copy of each group is kept (outside Downloads when possible); tick the others to send them to the Recycle Bin"
       },
       "kind": "list",
       "group": "tools",
@@ -111,15 +112,11 @@
       "reboot": false,
       "default": false,
       "pick": "check",
-      "freed": true,
       "detect": "Get-DupRows",
       "apply": "Remove-DupsPicked",
-      "irreversible": {
-        "fr": "Les copies vont à la Corbeille (restaurables de là), pas d'annulation dans Cleanamax : {names}.",
-        "en": "Copies go to the Recycle Bin (restore from there), no undo in Cleanamax: {names}."
-      },
       "slow": true,
-      "timeout": 1800
+      "timeout": 1800,
+      "toBin": true
     }
   ]
 }

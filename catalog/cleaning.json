@@ -91,11 +91,12 @@
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
-      "default": true,
+      "default": false,
       "detect": "Invoke-FileClean (Get-ThumbFiles) $false",
-      "apply": "Invoke-FileClean (Get-ThumbFiles) $true"
+      "apply": "Invoke-FileClean (Get-ThumbFiles) $true",
+      "advanced": true
     },
     {
       "id": "browser-caches",
@@ -104,8 +105,8 @@
         "en": "Browser caches"
       },
       "desc": {
-        "fr": "Chrome, Edge, Brave, Opera, Firefox : caches seulement, jamais les mots de passe ni les sessions. Un navigateur ouvert est ignoré. Va à la corbeille",
-        "en": "Chrome, Edge, Brave, Opera, Firefox: caches only, never passwords or sessions. A running browser is skipped. Goes to the Recycle Bin"
+        "fr": "Chrome, Edge, Brave, Opera, Firefox : caches seulement, jamais les mots de passe ni les sessions. Un navigateur ouvert est ignoré. Va à la Corbeille : la place n’est gagnée qu’une fois vidée",
+        "en": "Chrome, Edge, Brave, Opera, Firefox: caches only, never passwords or sessions. A running browser is skipped. Goes to the Recycle Bin: space is gained once it is emptied"
       },
       "kind": "clean",
       "group": "safe",
@@ -130,12 +131,13 @@
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
-      "default": true,
+      "default": false,
       "detect": "Write-Stats (Get-GpuCaches)",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "crash-dumps",
@@ -169,25 +171,26 @@
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
-      "default": true,
+      "default": false,
       "detect": "Invoke-FileClean (Get-WinLogFiles) $false",
-      "apply": "Invoke-FileClean (Get-WinLogFiles) $true"
+      "apply": "Invoke-FileClean (Get-WinLogFiles) $true",
+      "advanced": true
     },
     {
       "id": "recycle-bin",
       "title": {
-        "fr": "Corbeille",
-        "en": "Recycle Bin"
+        "fr": "Vider la Corbeille",
+        "en": "Empty the Recycle Bin"
       },
       "desc": {
-        "fr": "Vide la Corbeille de tous les disques",
-        "en": "Empties the Recycle Bin on every drive"
+        "fr": "Définitif, sur tous les disques. Regarde son contenu avant",
+        "en": "Permanent, on every drive. Look at what is in it first"
       },
       "kind": "clean",
-      "group": "safe",
-      "risk": "safe",
+      "group": "check",
+      "risk": "check",
       "recommended": false,
       "reboot": false,
       "default": false,
@@ -211,10 +214,11 @@
       "kind": "action",
       "group": "safe",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
       "default": false,
-      "apply": "Invoke-Tool 'ipconfig.exe' @('/flushdns')"
+      "apply": "Invoke-Tool 'ipconfig.exe' @('/flushdns')",
+      "advanced": true
     },
     {
       "id": "restore-point-cap",
@@ -223,28 +227,29 @@
         "en": "Cap restore point size"
       },
       "desc": {
-        "fr": "Plafonne à 5 % du disque système l'espace des points de restauration (l'annulation remet l'ancien plafond)",
-        "en": "Caps restore points at 5 % of the system drive (undo puts the old cap back)"
+        "fr": "Plafonne à 5 % du disque système : Windows peut alors supprimer d’anciens points de restauration (« Annuler » remet l’ancien plafond)",
+        "en": "Caps them at 5% of the system drive: Windows may then delete old restore points (\"Undo\" restores the old cap)"
       },
       "kind": "toggle",
       "group": "safe",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
       "default": false,
       "detect": "Write-ShadowCap",
       "apply": "Invoke-ShadowCapApply",
-      "undo": "Invoke-ShadowCapUndo"
+      "undo": "Invoke-ShadowCapUndo",
+      "advanced": true
     },
     {
       "id": "storage-sense",
       "title": {
-        "fr": "Assistant de stockage activé",
-        "en": "Storage Sense on"
+        "fr": "Activer l’Assistant de stockage",
+        "en": "Turn on Storage Sense"
       },
       "desc": {
-        "fr": "Windows nettoie lui-même ses fichiers inutiles",
-        "en": "Windows cleans its own junk files"
+        "fr": "Windows nettoie lui-même ; selon ses réglages, il vide aussi les vieux fichiers de la Corbeille",
+        "en": "Windows cleans by itself; depending on its settings, it also removes old files from the Recycle Bin"
       },
       "kind": "toggle",
       "group": "safe",
@@ -272,7 +277,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "apply": "Invoke-Change 'cleanmgr.exe /d' { Start-Process -FilePath cleanmgr.exe -ArgumentList '/d', $env:SystemDrive }; Write-DelLog 'opened' 'Windows Disk Cleanup' 'what is ticked in its window is not listed'; Write-Json @{ note = T 'Nettoyage de disque ouvert : choisis \"Nettoyer les fichiers syst\\u00e8me\".' 'Disk Cleanup opened: choose \"Clean up system files\".' }"
+      "apply": "Invoke-Change 'cleanmgr.exe /d' { Start-Process -FilePath cleanmgr.exe -ArgumentList '/d', $env:SystemDrive }; Write-DelLog 'opened' 'Windows Disk Cleanup' 'what is ticked in its window is not listed'; Write-Json @{ note = T 'Nettoyage de disque ouvert : choisis \"Nettoyer les fichiers syst\\u00e8me\".' 'Disk Cleanup opened: choose \"Clean up system files\".' }",
+      "advanced": true
     },
     {
       "id": "old-app-versions",
@@ -352,7 +358,8 @@
       "default": false,
       "detect": "Write-Stats (Get-DevCaches)",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "game-shader-caches",
@@ -372,7 +379,8 @@
       "default": false,
       "detect": "Write-Stats (Get-GameShaderCaches)",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "game-leftovers",
@@ -412,9 +420,9 @@
       "default": false,
       "pick": "check",
       "bin": true,
-      "freed": true,
       "detect": "Get-GameSaveRows",
-      "apply": "Remove-PickedToBin 'gamesave'"
+      "apply": "Remove-PickedToBin 'gamesave'",
+      "advanced": true
     },
     {
       "id": "nvidia-updateframework",
@@ -474,7 +482,8 @@
       "default": false,
       "detect": "Write-Stats (Get-VscodeOrphans)",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "old-drivers",
@@ -500,7 +509,8 @@
       "irreversible": {
         "fr": "Ces anciens pilotes sont supprimés pour de bon (pas d'annulation ; Windows peut les retélécharger) : {names}.",
         "en": "These old drivers are deleted for good (no undo; Windows can download them again): {names}."
-      }
+      },
+      "advanced": true
     },
     {
       "id": "windows-old",
@@ -509,8 +519,8 @@
         "en": "Previous Windows version"
       },
       "desc": {
-        "fr": "Windows.old, $Windows.~BT, $Windows.~WS : restes d'une mise à jour, supprimés par le Nettoyage de disque de Windows",
-        "en": "Windows.old, $Windows.~BT, $Windows.~WS: leftovers of an upgrade, removed by Windows' own Disk Cleanup"
+        "fr": "Windows.old, $Windows.~BT, $Windows.~WS : libère beaucoup de place, mais tu ne pourras plus revenir à l’ancienne version",
+        "en": "Windows.old, $Windows.~BT, $Windows.~WS: frees a lot of space, but you can no longer go back to the previous version"
       },
       "kind": "clean",
       "group": "check",
@@ -544,7 +554,8 @@
       "default": false,
       "detect": "Write-HibernateState",
       "apply": "Invoke-Change 'powercfg /h off' { powercfg.exe /h off; if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' } }; Write-DelLog 'removed' \"$env:SystemDrive\\hiberfil.sys\" 'hibernation turned off'",
-      "undo": "Invoke-Change 'powercfg /h on' { powercfg.exe /h on; if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' } }"
+      "undo": "Invoke-Change 'powercfg /h on' { powercfg.exe /h on; if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' } }",
+      "advanced": true
     },
     {
       "id": "used-installers",
@@ -553,8 +564,8 @@
         "en": "Installers already used"
       },
       "desc": {
-        "fr": ".exe et .msi dans Téléchargements : déjà installés (cochés), ou vieux de plus de 30 jours (décochés)",
-        "en": ".exe and .msi in Downloads: already installed (ticked), or older than 30 days (unticked)"
+        "fr": ".exe et .msi dans Téléchargements : cochés seulement si le programme est déjà installé ; sinon listés s’ils ont plus de 30 jours",
+        "en": ".exe and .msi in Downloads: ticked only when the program is already installed; otherwise listed when older than 30 days"
       },
       "kind": "list",
       "group": "check",
@@ -564,7 +575,6 @@
       "default": false,
       "pick": "check",
       "bin": true,
-      "freed": true,
       "detect": "Get-InstallerRows",
       "apply": "Remove-PickedToBin 'installer'"
     },
@@ -575,8 +585,8 @@
         "en": "Empty folders"
       },
       "desc": {
-        "fr": "Dans ton profil seulement (pas AppData, OneDrive, .git) : vont à la Corbeille",
-        "en": "In your profile only (not AppData, OneDrive, .git): go to the Recycle Bin"
+        "fr": "Dans ton profil seulement (pas AppData, OneDrive, .git). Coche ceux à envoyer à la Corbeille",
+        "en": "In your profile only (not AppData, OneDrive, .git). Tick the ones to send to the Recycle Bin"
       },
       "kind": "list",
       "group": "check",
@@ -586,10 +596,10 @@
       "default": false,
       "pick": "check",
       "bin": true,
-      "freed": true,
       "detect": "Get-EmptyRows",
       "apply": "Remove-PickedToBin 'empty'",
-      "slow": true
+      "slow": true,
+      "advanced": true
     },
     {
       "id": "browser-cookies",
@@ -609,7 +619,8 @@
       "default": false,
       "detect": "Write-Stats (Get-BrowserPaths 'cookies')",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "browser-history",
@@ -629,7 +640,8 @@
       "default": false,
       "detect": "Write-Stats (Get-BrowserPaths 'history')",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "godot-cache",
@@ -649,7 +661,8 @@
       "default": false,
       "detect": "Write-Stats (Get-ProjectLeftovers 'godot')",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "unreal-cache",
@@ -669,7 +682,8 @@
       "default": false,
       "detect": "Write-Stats (Get-ProjectLeftovers 'unreal')",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "gradle-build",
@@ -689,7 +703,8 @@
       "default": false,
       "detect": "Write-Stats (Get-ProjectLeftovers 'gradle')",
       "apply": "Remove-AllToBin",
-      "bin": true
+      "bin": true,
+      "advanced": true
     },
     {
       "id": "big-videos",
@@ -708,7 +723,30 @@
       "reboot": false,
       "default": false,
       "detect": "Write-Rows (Get-BigVideos)",
-      "slow": true
+      "slow": true,
+      "advanced": true
+    },
+    {
+      "id": "reg-dead-shortcuts",
+      "title": {
+        "fr": "Raccourcis morts",
+        "en": "Dead shortcuts"
+      },
+      "desc": {
+        "fr": "Menu Démarrer et Bureau : vont à la corbeille",
+        "en": "Start menu and Desktop: sent to the Recycle Bin"
+      },
+      "kind": "list",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "check",
+      "bin": true,
+      "detect": "Write-ListRows (Get-DeadShortcuts)",
+      "apply": "Remove-ShortcutsPicked",
+      "toBin": true
     }
   ]
 }

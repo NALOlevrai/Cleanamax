@@ -33,7 +33,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "$drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $l=$_.DeviceID.Substring(0,1); $m=try{(Get-Partition -DriveLetter $l -ErrorAction Stop | Get-Disk | Get-PhysicalDisk -ErrorAction Stop).MediaType}catch{$null}; @{letter=$_.DeviceID; label=$_.VolumeName; free=[int64]$_.FreeSpace; total=[int64]$_.Size; type=$(if($m -eq 'SSD'){'SSD'}elseif($m -eq 'HDD'){'HDD'}else{''})} }); @{drives=$drives; ok=(@($drives | Where-Object { $_.total -gt 0 -and ($_.free/$_.total) -lt 0.1 }).Count -eq 0)} | ConvertTo-Json -Compress -Depth 4"
+      "detect": "$drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $l=$_.DeviceID.Substring(0,1); $m=try{(Get-Partition -DriveLetter $l -ErrorAction Stop | Get-Disk | Get-PhysicalDisk -ErrorAction Stop).MediaType}catch{$null}; @{letter=$_.DeviceID; label=$_.VolumeName; free=[int64]$_.FreeSpace; total=[int64]$_.Size; type=$(if($m -eq 'SSD'){'SSD'}elseif($m -eq 'HDD'){'HDD'}else{''})} }); @{drives=$drives; ok=(@($drives | Where-Object { $_.total -gt 0 -and ($_.free/$_.total) -lt 0.1 }).Count -eq 0)} | ConvertTo-Json -Compress -Depth 4",
+      "advanced": true
     },
     {
       "id": "ram-speed",
@@ -60,8 +61,8 @@
         "en": "Resizable BAR"
       },
       "desc": {
-        "fr": "Souvent coupé dans le BIOS : le plus gros gain de FPS réel (carte NVIDIA)",
-        "en": "Often off in BIOS: the biggest real FPS gain (NVIDIA card)"
+        "fr": "Option du BIOS qui peut améliorer certains jeux (carte NVIDIA)",
+        "en": "A BIOS option that can speed up some games (NVIDIA card)"
       },
       "kind": "check",
       "group": "checks",
@@ -183,7 +184,8 @@
       "irreversible": {
         "fr": "Oublier un périphérique ne s'annule pas ({names}) : Windows le réinstalle tout seul au prochain branchement.",
         "en": "Forgetting a device cannot be undone ({names}): Windows reinstalls it by itself when it is plugged in again."
-      }
+      },
+      "advanced": true
     },
     {
       "id": "boot-time",
@@ -219,7 +221,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "Get-TimerMeasure"
+      "detect": "Get-TimerMeasure",
+      "advanced": true
     },
     {
       "id": "ram-in-use",
@@ -237,7 +240,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "Get-RamMeasure"
+      "detect": "Get-RamMeasure",
+      "advanced": true
     }
   ]
 }

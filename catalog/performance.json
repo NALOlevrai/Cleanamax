@@ -20,12 +20,12 @@
     {
       "id": "game-mode",
       "title": {
-        "fr": "Priorité à l'appli en plein écran",
-        "en": "Priority to the fullscreen app"
+        "fr": "Donner la priorité aux jeux",
+        "en": "Give games priority"
       },
       "desc": {
-        "fr": "Moins de tâches de fond pendant que tu l'utilises (« Mode Jeu » dans Windows)",
-        "en": "Fewer background tasks while you use it (\"Game Mode\" in Windows)"
+        "fr": "Active le « Mode Jeu » de Windows : moins de tâches de fond pendant le jeu",
+        "en": "Turns on Windows \"Game Mode\": fewer background tasks while you play"
       },
       "kind": "toggle",
       "group": "auto",
@@ -40,12 +40,12 @@
     {
       "id": "game-bar",
       "title": {
-        "fr": "Xbox Game Bar coupée",
-        "en": "Xbox Game Bar off"
+        "fr": "Couper la Xbox Game Bar",
+        "en": "Turn off the Xbox Game Bar"
       },
       "desc": {
-        "fr": "Plus de surcouche qui ralentit, et le bouton de la manette n'ouvre plus la Game Bar",
-        "en": "No more slowing overlay, and the controller button no longer opens the Game Bar"
+        "fr": "Désactive la surcouche, la capture de jeu et le bouton de la manette",
+        "en": "Disables the overlay, game capture and the controller button"
       },
       "kind": "toggle",
       "group": "auto",
@@ -60,12 +60,12 @@
     {
       "id": "windowed-opt",
       "title": {
-        "fr": "Affichage optimisé en fenêtre",
-        "en": "Optimized windowed display"
+        "fr": "Optimiser les jeux en fenêtre",
+        "en": "Optimize windowed games"
       },
       "desc": {
-        "fr": "Meilleure fluidité hors plein écran exclusif",
-        "en": "Smoother outside exclusive fullscreen"
+        "fr": "Réglage graphique de Windows 11 : meilleure fluidité hors plein écran exclusif",
+        "en": "A Windows 11 graphics setting: smoother outside exclusive fullscreen"
       },
       "kind": "toggle",
       "group": "auto",
@@ -80,28 +80,29 @@
     {
       "id": "power-plan-high",
       "title": {
-        "fr": "Plan d'alimentation performance",
-        "en": "High performance power plan"
+        "fr": "Utiliser le plan d’alimentation performance",
+        "en": "Use the high performance power plan"
       },
       "desc": {
-        "fr": "Le PC ne bride plus le processeur. Annuler remet le plan d'avant",
-        "en": "The PC stops throttling the CPU. Undo puts the previous plan back"
+        "fr": "Le PC ne bride plus le processeur : plus de chaleur, batterie vidée plus vite. « Annuler » remet le plan d’avant",
+        "en": "The PC stops throttling the CPU: more heat, faster battery drain. \"Undo\" puts the previous plan back"
       },
       "kind": "toggle",
       "group": "auto",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
-      "default": true,
+      "default": false,
       "detect": "@{state=(Test-PlanActive $PlanHigh)} | ConvertTo-Json -Compress",
       "apply": "Write-PlanPrev; Use-Plan $PlanHigh",
-      "undo": "Restore-Plan"
+      "undo": "Restore-Plan",
+      "advanced": true
     },
     {
       "id": "usb-suspend",
       "title": {
-        "fr": "Veille USB coupée",
-        "en": "USB selective suspend off"
+        "fr": "Couper la veille USB",
+        "en": "Turn off USB suspend"
       },
       "desc": {
         "fr": "Souris et manette ne se coupent plus (plan actif, secteur et batterie)",
@@ -110,18 +111,19 @@
       "kind": "toggle",
       "group": "auto",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
-      "default": true,
+      "default": false,
       "detect": "$i=Get-PowerIdx (Get-ActivePlan) $UsbSub $UsbSet; if(!$i){'{\"hidden\":true}'}else{@{state=(($i.ac -eq 0) -and ($i.dc -eq 0))} | ConvertTo-Json -Compress}",
       "apply": "$p=Get-ActivePlan; $i=Get-PowerIdx $p $UsbSub $UsbSet; Set-PowerIdx $p $UsbSub $UsbSet 0 0; @{prev=@{guid=$p;ac=$i.ac;dc=$i.dc}} | ConvertTo-Json -Compress -Depth 3",
-      "undo": "$p=Get-ActivePlan; $a=1; $d=1; if($Prev -and \"$($Prev.prev.guid)\" -match $GuidRe -and (Test-Plan $Prev.prev.guid)){ $p=$Prev.prev.guid; $a=[int]$Prev.prev.ac; $d=[int]$Prev.prev.dc }; Set-PowerIdx $p $UsbSub $UsbSet $a $d"
+      "undo": "$p=Get-ActivePlan; $a=1; $d=1; if($Prev -and \"$($Prev.prev.guid)\" -match $GuidRe -and (Test-Plan $Prev.prev.guid)){ $p=$Prev.prev.guid; $a=[int]$Prev.prev.ac; $d=[int]$Prev.prev.dc }; Set-PowerIdx $p $UsbSub $UsbSet $a $d",
+      "advanced": true
     },
     {
       "id": "hags",
       "title": {
-        "fr": "Planification GPU matérielle (HAGS)",
-        "en": "Hardware GPU scheduling (HAGS)"
+        "fr": "Activer la planification GPU matérielle (HAGS)",
+        "en": "Turn on hardware GPU scheduling (HAGS)"
       },
       "desc": {
         "fr": "À tester : dépend de la carte et des logiciels",
@@ -135,13 +137,14 @@
       "default": false,
       "detect": "@{state=((Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers' 'HwSchMode').v -eq 2)} | ConvertTo-Json -Compress",
       "apply": "Set-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers','HwSchMode',2,'DWord')",
-      "undo": "Restore-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers','HwSchMode',1,'DWord')"
+      "undo": "Restore-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers','HwSchMode',1,'DWord')",
+      "advanced": true
     },
     {
       "id": "per-app-gpu",
       "title": {
-        "fr": "Jeux sur la carte graphique puissante",
-        "en": "Games on the fast GPU"
+        "fr": "Lancer les jeux sur la carte graphique puissante",
+        "en": "Run games on the powerful graphics card"
       },
       "desc": {
         "fr": "PC à deux cartes graphiques : préférence « Haute performance » pour les jeux Steam et Epic trouvés",
@@ -160,8 +163,8 @@
     {
       "id": "a11y-shortcuts",
       "title": {
-        "fr": "Popups d'accessibilité coupés",
-        "en": "Accessibility popups off"
+        "fr": "Bloquer les popups d’accessibilité",
+        "en": "Block accessibility popups"
       },
       "desc": {
         "fr": "Plus de fenêtre après 5 appuis sur Maj (marche après une reconnexion)",
@@ -170,38 +173,38 @@
       "kind": "toggle",
       "group": "auto",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
-      "default": true,
+      "default": false,
       "detect": "$off=$true; foreach($e in @(Get-A11yRegs $true)){ if((Get-RegVal $e[0] 'Flags').v -ne $e[2]){$off=$false} }; @{state=$off} | ConvertTo-Json -Compress",
       "apply": "Set-Regs (Get-A11yRegs $true)",
-      "undo": "Restore-Regs (Get-A11yRegs $false)"
+      "undo": "Restore-Regs (Get-A11yRegs $false)",
+      "advanced": true
     },
     {
       "id": "browser-updaters",
       "title": {
-        "fr": "Mises à jour des navigateurs en manuel",
-        "en": "Browser updaters manual"
+        "fr": "Mises à jour des navigateurs en manuel (retiré)",
+        "en": "Browser updates set to manual (removed)"
       },
       "desc": {
-        "fr": "Chrome, Edge, Brave : moins de tâches en fond, tu mets à jour toi-même",
-        "en": "Chrome, Edge, Brave: fewer background tasks, you update yourself"
+        "fr": "Retiré : retardait les mises à jour de sécurité. Gardé pour que le Journal puisse annuler.",
+        "en": "Removed: it delayed security updates. Kept so the Journal can undo it."
       },
-      "kind": "toggle",
+      "kind": "action",
       "group": "auto",
       "risk": "check",
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "$s=@(Get-Svcs $UpdaterSvcs); if(!$s){'{\"hidden\":true}'}else{@{state=(-not @($s | Where-Object { $_.mode -like '*auto' })); note=(($s | ForEach-Object { \"$($_.name):$($_.mode)\" }) -join ' · ')} | ConvertTo-Json -Compress}",
-      "apply": "$cur=@(Get-Svcs $UpdaterSvcs | Where-Object { $_.mode -like '*auto' }); foreach($s in $cur){ Set-SvcMode $s.name 'demand' }; @{prev=$cur} | ConvertTo-Json -Compress -Depth 3",
+      "internal": true,
       "undo": "$ok='auto','delayed-auto','demand','disabled'; $list=if($Prev){@($Prev.prev)}else{@(Get-Svcs $UpdaterSvcs | ForEach-Object { @{name=$_.name;mode='auto'} })}; foreach($s in $list){ if(($UpdaterSvcs -contains $s.name) -and ($ok -contains $s.mode)){ Set-SvcMode $s.name $s.mode } }"
     },
     {
       "id": "refresh-rate",
       "title": {
-        "fr": "Écran à sa fréquence maximale",
-        "en": "Monitor at max refresh rate"
+        "fr": "Passer l’écran à sa fréquence maximale",
+        "en": "Run the screen at its maximum refresh rate"
       },
       "desc": {
         "fr": "Chaque écran passe à sa fréquence la plus haute, à la résolution actuelle",
@@ -213,15 +216,15 @@
       "recommended": true,
       "reboot": false,
       "default": true,
-      "detect": "$d=@(Get-Displays); if(!$d){'{\"hidden\":true}'}else{@{state=(-not @($d | Where-Object { $_.cur -lt $_.max })); note=(($d | ForEach-Object { \"$($_.dev.TrimStart('\\','.')) $($_.cur)/$($_.max) Hz\" }) -join ' · ')} | ConvertTo-Json -Compress}",
+      "detect": "$d=@(Get-Displays); if(!$d){'{\"hidden\":true}'}else{@{state=(-not @($d | Where-Object { $_.cur -lt $_.max })); note=(($d | ForEach-Object { \"$($_.dev.TrimStart('\\','.')) $($_.cur)/$($_.max) Hz\" }) -join \" $Dot \")} | ConvertTo-Json -Compress}",
       "apply": "$d=@(Get-Displays | Where-Object { $_.cur -lt $_.max }); foreach($x in $d){ Set-DisplayRate $x.dev $x.max }; @{prev=@($d | ForEach-Object { @{dev=$_.dev;hz=$_.cur} })} | ConvertTo-Json -Compress -Depth 3",
-      "undo": "if(-not $Prev){ [Console]::Error.WriteLine('no previous rate saved'); exit 1 }; $known=@(Get-Displays | ForEach-Object { $_.dev }); foreach($e in @($Prev.prev)){ if(($known -contains $e.dev) -and ([int]$e.hz -gt 1)){ Set-DisplayRate $e.dev $e.hz } }"
+      "undo": "if(-not $Prev){ Write-Json @{ unchanged=$true; note=(T 'Rien \\u00e0 remettre : Cleanamax n''a chang\\u00e9 la fr\\u00e9quence d''aucun \\u00e9cran ici.' 'Nothing to restore: Cleanamax has not changed the rate of any screen here.') } } else { $known=@(Get-Displays | ForEach-Object { $_.dev }); foreach($e in @($Prev.prev)){ if(($known -contains $e.dev) -and ([int]$e.hz -gt 1)){ Set-DisplayRate $e.dev $e.hz } } }"
     },
     {
       "id": "power-plan-ultimate",
       "title": {
-        "fr": "Plan « Performances ultimes »",
-        "en": "Ultimate Performance plan"
+        "fr": "Utiliser le plan « Performances ultimes »",
+        "en": "Use the \"Ultimate performance\" plan"
       },
       "desc": {
         "fr": "Option : pas de gain de FPS prouvé, vide la batterie des portables. Annuler remet le plan d'avant",
@@ -235,13 +238,14 @@
       "default": false,
       "detect": "@{state=(Test-PlanActive $PlanUltimate)} | ConvertTo-Json -Compress",
       "apply": "Write-PlanPrev; Use-Plan $PlanUltimate",
-      "undo": "Restore-Plan"
+      "undo": "Restore-Plan",
+      "advanced": true
     },
     {
       "id": "timer-resolution",
       "title": {
-        "fr": "Horloge fine (timer resolution)",
-        "en": "Fine timer resolution"
+        "fr": "Autoriser l’horloge fine (timer resolution)",
+        "en": "Allow the fine timer resolution"
       },
       "desc": {
         "fr": "Option : les jeux peuvent demander une horloge à 0,5 ms (Windows 11). La valeur actuelle est affichée. Chauffe plus, batterie plus courte",
@@ -255,7 +259,8 @@
       "default": false,
       "detect": "Use-Cm; $t=[Hw]::Timer(); @{state=((Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel' 'GlobalTimerResolutionRequests').v -eq 1); note=('{0:0.###} ms' -f ($t[2]/10000))} | ConvertTo-Json -Compress",
       "apply": "Set-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel','GlobalTimerResolutionRequests',1,'DWord')",
-      "undo": "Restore-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel','GlobalTimerResolutionRequests',$null,'DWord')"
+      "undo": "Restore-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel','GlobalTimerResolutionRequests',$null,'DWord')",
+      "advanced": true
     }
   ]
 }

@@ -29,7 +29,7 @@
       "recommended": false,
       "reboot": true,
       "default": false,
-      "apply": "Invoke-Tool \"$env:SystemRoot\\System32\\sfc.exe\" @(\"/scannow\") -Utf16",
+      "apply": "Invoke-Tool \"$env:SystemRoot\\System32\\sfc.exe\" @(\"/scannow\") -Utf16 -Strict",
       "irreversible": {
         "fr": "La vérification des fichiers Windows ne s'annule pas. Peut durer 10 à 20 minutes : la barre du bas compte les secondes.",
         "en": "Checking Windows files cannot be undone. Can take 10 to 20 minutes: the bottom bar counts the seconds."
@@ -80,7 +80,8 @@
         "fr": "Les anciennes versions retirées ne reviennent pas (les mises à jour Windows continuent de marcher). Peut durer 10 à 20 minutes : la barre du bas compte les secondes.",
         "en": "The old versions removed do not come back (Windows updates keep working). Can take 10 to 20 minutes: the bottom bar counts the seconds."
       },
-      "timeout": 3600
+      "timeout": 3600,
+      "advanced": true
     },
     {
       "id": "winget-upgrade",
@@ -127,6 +128,26 @@
       "internal": true,
       "apply": "New-RestorePoint",
       "timeout": 600
+    },
+    {
+      "id": "winget-accept",
+      "title": {
+        "fr": "Conditions de winget",
+        "en": "winget terms"
+      },
+      "desc": {
+        "fr": "Conditions de winget",
+        "en": "winget terms"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "internal": true,
+      "apply": "Approve-Winget",
+      "then": "winget-upgrade"
     }
   ]
 }

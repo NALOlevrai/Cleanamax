@@ -168,11 +168,13 @@ public static class Cm {
     }
     static int Fill(Stream s, byte[] b) { int n = 0, k; while (n < b.Length && (k = s.Read(b, n, b.Length - n)) > 0) n += k; return n; }
 
-    // "hash|bytes|ticks|path" for every file of at least min bytes under root that has an identical twin (same size, same quick hash, same full hash).
-    public static List<string> Dups(string root, long min, string[] skip) {
+    // "hash|bytes|ticks|path" for every file of at least min bytes under the roots that has an identical twin in any of them (same size, same quick hash, same full hash).
+    public static List<string> Dups(string[] roots, long min, string[] skip) {
         var bySize = new Dictionary<long, List<string[]>>();
-        foreach (var l in Files(root, min, null, skip)) {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // a root inside another must not make a file its own twin
+        foreach (var root in roots) foreach (var l in Files(root, min, null, skip)) {
             var f = l.Split(new[] { '|' }, 3);
+            if (!seen.Add(f[2])) continue;
             List<string[]> g; long n = long.Parse(f[0]);
             if (!bySize.TryGetValue(n, out g)) bySize[n] = g = new List<string[]>();
             g.Add(f);

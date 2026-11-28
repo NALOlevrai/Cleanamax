@@ -36,7 +36,8 @@
       "pick": "check",
       "detect": "Write-ListRows (Get-KeyRows 'Uninstall')",
       "apply": "Remove-RegPicked",
-      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir"
+      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir",
+      "advanced": true
     },
     {
       "id": "reg-run-paths",
@@ -57,28 +58,8 @@
       "pick": "check",
       "detect": "Write-ListRows (@(Get-RunRows) + @(Get-KeyRows 'AppPaths'))",
       "apply": "Remove-RegPicked",
-      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir"
-    },
-    {
-      "id": "reg-dead-shortcuts",
-      "title": {
-        "fr": "Raccourcis morts",
-        "en": "Dead shortcuts"
-      },
-      "desc": {
-        "fr": "Menu Démarrer et Bureau : vont à la corbeille",
-        "en": "Start menu and Desktop: sent to the Recycle Bin"
-      },
-      "kind": "list",
-      "group": "check",
-      "risk": "check",
-      "recommended": false,
-      "reboot": false,
-      "default": false,
-      "pick": "check",
-      "bin": true,
-      "detect": "Write-ListRows (Get-DeadShortcuts)",
-      "apply": "Remove-ShortcutsPicked"
+      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir",
+      "advanced": true
     },
     {
       "id": "reg-backup",
@@ -95,7 +76,8 @@
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "advanced": true
     },
     {
       "id": "reg-restore",
@@ -113,7 +95,12 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "apply": "$d=Get-ChildItem -LiteralPath $RegBackups -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1; if(!$d){ [Console]::Error.WriteLine('no backup'); exit 1 }; Restore-RegBackup $d.FullName"
+      "apply": "$d=Get-ChildItem -LiteralPath $RegBackups -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1; if(!$d){ [Console]::Error.WriteLine('no backup'); exit 1 }; Restore-RegBackup $d.FullName",
+      "advanced": true,
+      "irreversible": {
+        "fr": "Les clés de la dernière sauvegarde sont réimportées dans le registre.",
+        "en": "The keys of the last backup are imported back into the registry."
+      }
     }
   ]
 }

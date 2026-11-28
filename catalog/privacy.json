@@ -20,12 +20,12 @@
     {
       "id": "telemetry-diagnostic",
       "title": {
-        "fr": "Données de diagnostic réduites",
-        "en": "Diagnostic data minimal"
+        "fr": "Réduire les données de diagnostic",
+        "en": "Reduce diagnostic data"
       },
       "desc": {
-        "fr": "Niveau le plus bas permis par ton édition de Windows (réglage de stratégie)",
-        "en": "The lowest level your Windows edition allows (policy setting)"
+        "fr": "Niveau le plus bas permis par ton édition (stratégie) : Windows affiche alors « géré par votre organisation » sur certains réglages",
+        "en": "Lowest level your edition allows (policy): Windows then shows \"managed by your organization\" on some settings"
       },
       "kind": "toggle",
       "group": "telemetry",
@@ -40,8 +40,8 @@
     {
       "id": "diagtrack",
       "title": {
-        "fr": "Service DiagTrack coupé",
-        "en": "DiagTrack service off"
+        "fr": "Couper le service DiagTrack",
+        "en": "Turn off the DiagTrack service"
       },
       "desc": {
         "fr": "DiagTrack et dmwappushservice coupés. Windows Update continue de marcher",
@@ -60,12 +60,12 @@
     {
       "id": "advertising-id",
       "title": {
-        "fr": "Identifiant publicitaire coupé",
-        "en": "Advertising ID off"
+        "fr": "Bloquer l’identifiant publicitaire",
+        "en": "Block the advertising ID"
       },
       "desc": {
-        "fr": "Les applis ne te suivent plus par pub",
-        "en": "Apps stop tracking you for ads"
+        "fr": "Les applis ne peuvent plus cibler leurs pubs avec",
+        "en": "Apps can no longer use it to target ads"
       },
       "kind": "toggle",
       "group": "telemetry",
@@ -80,12 +80,12 @@
     {
       "id": "tailored-experiences",
       "title": {
-        "fr": "Expériences personnalisées coupées",
-        "en": "Tailored experiences off"
+        "fr": "Bloquer les conseils personnalisés",
+        "en": "Block tailored experiences"
       },
       "desc": {
-        "fr": "Pas de conseils basés sur tes données",
-        "en": "No tips based on your data"
+        "fr": "Microsoft n’utilise plus tes données pour te proposer des choses",
+        "en": "Microsoft no longer uses your data to suggest things"
       },
       "kind": "toggle",
       "group": "telemetry",
@@ -100,8 +100,8 @@
     {
       "id": "activity-history",
       "title": {
-        "fr": "Historique d'activité coupé",
-        "en": "Activity history off"
+        "fr": "Couper l’historique d’activité",
+        "en": "Turn off activity history"
       },
       "desc": {
         "fr": "Plus de chronologie Windows",
@@ -110,18 +110,19 @@
       "kind": "toggle",
       "group": "telemetry",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": false,
-      "default": true,
+      "default": false,
       "detect": "@{state=(Test-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','EnableActivityFeed',0,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','PublishUserActivities',0,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','UploadUserActivities',0,'DWord')))} | ConvertTo-Json -Compress",
       "apply": "Set-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','EnableActivityFeed',0,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','PublishUserActivities',0,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','UploadUserActivities',0,'DWord'))",
-      "undo": "Restore-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','EnableActivityFeed',$null,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','PublishUserActivities',$null,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','UploadUserActivities',$null,'DWord'))"
+      "undo": "Restore-Regs @(@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','EnableActivityFeed',$null,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','PublishUserActivities',$null,'DWord'),@('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System','UploadUserActivities',$null,'DWord'))",
+      "advanced": true
     },
     {
       "id": "telemetry-tasks",
       "title": {
-        "fr": "Tâches planifiées de télémétrie coupées",
-        "en": "Telemetry scheduled tasks off"
+        "fr": "Couper les tâches de télémétrie",
+        "en": "Turn off telemetry tasks"
       },
       "desc": {
         "fr": "Appraiser, ProgramDataUpdater, Consolidator, UsbCeip, diagnostic énergie",
@@ -140,8 +141,8 @@
     {
       "id": "delivery-optimization",
       "title": {
-        "fr": "Partage de mises à jour entre PC coupé",
-        "en": "Update sharing between PCs off"
+        "fr": "Ne pas partager les mises à jour",
+        "en": "Do not share updates"
       },
       "desc": {
         "fr": "Optimisation de distribution : Windows n'envoie plus de morceaux de mises à jour à d'autres PC (les mises à jour marchent pareil)",
@@ -160,8 +161,8 @@
     {
       "id": "ads-start",
       "title": {
-        "fr": "Pubs du menu Démarrer coupées",
-        "en": "Start menu ads off"
+        "fr": "Retirer les pubs du menu Démarrer",
+        "en": "Remove Start menu ads"
       },
       "desc": {
         "fr": "Plus d'applis suggérées",
@@ -180,12 +181,12 @@
     {
       "id": "ads-lockscreen",
       "title": {
-        "fr": "Pubs de l'écran de verrouillage coupées",
-        "en": "Lock screen ads off"
+        "fr": "Retirer les pubs de l’écran de verrouillage",
+        "en": "Remove lock screen ads"
       },
       "desc": {
-        "fr": "Plus de « astuces » sur le fond",
-        "en": "No more \"tips\" on the wallpaper"
+        "fr": "Coupe les « astuces » affichées sur l’image de fond",
+        "en": "Turns off the \"tips\" shown on the lock screen picture"
       },
       "kind": "toggle",
       "group": "ads",
@@ -200,8 +201,8 @@
     {
       "id": "ads-notifications",
       "title": {
-        "fr": "Notifications publicitaires coupées",
-        "en": "Ad notifications off"
+        "fr": "Bloquer les notifications publicitaires",
+        "en": "Block ad notifications"
       },
       "desc": {
         "fr": "Plus de suggestions Windows",
@@ -220,12 +221,12 @@
     {
       "id": "bing-search",
       "title": {
-        "fr": "Bing dans la recherche coupé",
-        "en": "Bing in search off"
+        "fr": "Retirer Bing de la recherche",
+        "en": "Remove Bing from search"
       },
       "desc": {
-        "fr": "La recherche reste locale",
-        "en": "Search stays local"
+        "fr": "Le menu Démarrer n’affiche plus de résultats web (après reconnexion)",
+        "en": "The Start menu no longer shows web results (after signing in again)"
       },
       "kind": "toggle",
       "group": "ads",
@@ -240,8 +241,8 @@
     {
       "id": "widgets",
       "title": {
-        "fr": "Widgets coupés",
-        "en": "Widgets off"
+        "fr": "Retirer les widgets",
+        "en": "Remove widgets"
       },
       "desc": {
         "fr": "Plus de panneau actualités",
@@ -260,12 +261,12 @@
     {
       "id": "copilot",
       "title": {
-        "fr": "Copilot coupé",
-        "en": "Copilot off"
+        "fr": "Masquer Copilot",
+        "en": "Hide Copilot"
       },
       "desc": {
-        "fr": "Retire le bouton et l'assistant",
-        "en": "Removes the button and the assistant"
+        "fr": "Retire le bouton et l’assistant intégré ; peut être sans effet sur les Windows 11 récents",
+        "en": "Removes the button and the built-in assistant; may do nothing on recent Windows 11"
       },
       "kind": "toggle",
       "group": "ads",
@@ -280,12 +281,12 @@
     {
       "id": "recall",
       "title": {
-        "fr": "Recall coupé",
-        "en": "Recall off"
+        "fr": "Bloquer Recall",
+        "en": "Block Recall"
       },
       "desc": {
-        "fr": "Plus de captures régulières de l'écran",
-        "en": "No more regular screen snapshots"
+        "fr": "Empêche Windows de photographier régulièrement ton écran",
+        "en": "Stops Windows from taking regular snapshots of your screen"
       },
       "kind": "toggle",
       "group": "ads",

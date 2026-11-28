@@ -175,7 +175,8 @@ fn freed_after(old: Option<&str>, stdout: &str) -> Option<String> {
 }
 
 /// Items whose apply prints {"bytes": N} (what it freed) that goes into the Home counter: cleans, and items flagged "freed".
-fn frees(item: &serde_json::Value) -> bool { item["kind"] == "clean" || item["freed"] == true }
+/// What only moves to the Recycle Bin ("bin") frees nothing yet: it counts when the bin is emptied.
+fn frees(item: &serde_json::Value) -> bool { item["bin"] != true && (item["kind"] == "clean" || item["freed"] == true) }
 
 /// A folder a clean may touch: absolute local path (see reveal_ok), below a drive root, still existing.
 fn trash_ok(p: &str) -> bool { reveal_ok(p) && std::path::Path::new(p).components().count() > 2 }
@@ -424,8 +425,8 @@ mod tests {
     }
     #[test]
     fn freed_counter_items() {
-        assert!(frees(find_item("temp-user").unwrap()) && frees(find_item("video-compress").unwrap()) && frees(find_item("duplicates").unwrap()));
-        assert!(!frees(find_item("big-files").unwrap()) && !frees(find_item("game-mode").unwrap()));
+        for id in ["temp-user", "recycle-bin", "windows-old", "old-drivers"] { assert!(frees(find_item(id).unwrap()), "{id}"); }
+        for id in ["browser-caches", "video-compress", "duplicates", "uninstall-leftovers", "big-files", "game-mode"] { assert!(!frees(find_item(id).unwrap()), "{id}"); }
     }
     #[test]
     fn internal_and_follow_up_items_exist() {

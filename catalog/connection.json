@@ -24,8 +24,8 @@
         "en": "Repair network"
       },
       "desc": {
-        "fr": "Vide le DNS, réinitialise winsock et IP (redémarrage)",
-        "en": "Flushes DNS, resets winsock and IP (reboot)"
+        "fr": "Si Internet ne marche plus. Remet winsock et IP à zéro (IP fixe et VPN à refaire), puis redémarrage",
+        "en": "When the Internet no longer works. Resets winsock and IP (static IP and VPN to set up again), then restart"
       },
       "kind": "action",
       "group": "network",
@@ -75,19 +75,20 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "Get-DohCheck"
+      "detect": "Get-DohCheck",
+      "advanced": true
     },
     {
       "id": "dns-fastest",
       "title": {
-        "fr": "Utiliser le DNS le plus rapide",
-        "en": "Use the fastest DNS"
+        "fr": "Choisir le DNS le plus rapide",
+        "en": "Pick the fastest DNS"
       },
       "desc": {
-        "fr": "Compare Cloudflare, Google, Quad9, ta box et ton DNS actuel, puis garde le plus rapide (AdGuard jamais choisi à ta place : il filtre des sites). Annuler remet l'ancien réglage",
-        "en": "Compares Cloudflare, Google, Quad9, your router and your current DNS, then keeps the fastest (AdGuard is never picked for you: it filters sites). Undo restores the old setting"
+        "fr": "Teste Cloudflare, Google, Quad9, ta box et ton DNS actuel puis règle le meilleur (jamais AdGuard à ta place : il filtre des sites). « Annuler » remet l’ancien réglage",
+        "en": "Tests Cloudflare, Google, Quad9, your router and your current DNS, then sets the best one (never AdGuard for you: it filters sites). \"Undo\" puts the old setting back"
       },
-      "kind": "toggle",
+      "kind": "action",
       "group": "dns",
       "risk": "safe",
       "recommended": false,
@@ -120,8 +121,8 @@
     {
       "id": "nic-power-saving",
       "title": {
-        "fr": "Économie d'énergie de la carte réseau coupée",
-        "en": "Network card power saving off"
+        "fr": "Couper l’économie d’énergie de la carte réseau",
+        "en": "Turn off network card power saving"
       },
       "desc": {
         "fr": "Windows n'éteint plus la carte réseau pour économiser du courant (évite les micro-coupures). Prend effet au redémarrage",
@@ -130,12 +131,13 @@
       "kind": "toggle",
       "group": "network",
       "risk": "safe",
-      "recommended": true,
+      "recommended": false,
       "reboot": true,
-      "default": true,
+      "default": false,
       "detect": "Get-NicPmState",
       "apply": "Set-Regs @(Get-NicRegs $true)",
-      "undo": "Restore-Regs @(Get-NicRegs $false)"
+      "undo": "Restore-Regs @(Get-NicRegs $false)",
+      "advanced": true
     }
   ]
 }

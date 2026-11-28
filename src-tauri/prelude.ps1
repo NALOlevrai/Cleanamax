@@ -106,7 +106,7 @@ function Remove-AllToBin {
 
 # detect output for list items: {rows:[{path,bytes}],bytes,count}, biggest first.
 function Write-Rows($Rows) {
-  $Rows = @($Rows)
+  $Rows = @($Rows | Where-Object { $_ }) # nothing found must give [], not [null]
   $sum = 0; foreach ($r in $Rows) { $sum += $r.bytes }
   @{ rows = $Rows; bytes = [int64]$sum; count = $Rows.Count } | ConvertTo-Json -Compress -Depth 4
 }
@@ -339,7 +339,7 @@ $TelSvcs = 'DiagTrack', 'dmwappushservice'
 # ---------- list items with row actions ----------
 # A list item with "pick" returns {rows:[{key,label,sub,state|checked}]}. key = fields joined by a tab. The UI sends row numbers, Rust hands back the keys of
 # the picked rows as $AnalysedHex (from its own memory of the last detect). apply/undo then work on those keys and print {moved,failed,prev}.
-function Write-ListRows($Rows, $Note) { $o = @{ rows = @($Rows); count = @($Rows).Count }; if ($Note) { $o.note = $Note }; $o | ConvertTo-Json -Compress -Depth 5 }
+function Write-ListRows($Rows, $Note) { $Rows = @($Rows | Where-Object { $_ }); $o = @{ rows = $Rows; count = $Rows.Count }; if ($Note) { $o.note = $Note }; $o | ConvertTo-Json -Compress -Depth 5 }
 function Get-PickedKeys { if ($null -ne $AnalysedHex) { @((ConvertFrom-Hex $AnalysedHex) -split "`n" | Where-Object { $_ }) } else { $null } }
 # Keys to work on: the picked rows, else (undo from the "Annuler" toast) the ones the last apply recorded in $Prev.
 function Get-Targets { $k = Get-PickedKeys; if ($null -ne $k) { $k } elseif ($Prev -and $Prev.prev) { @(@($Prev.prev) | ForEach-Object { $_.key }) } else { @() } }
@@ -463,10 +463,14 @@ function Get-SvcMemo { $m = @{}; try { $j = Get-Content -Raw -LiteralPath $SvcMe
 function Save-SvcMemo($M) { New-Item -ItemType Directory -Force -Path (Split-Path $SvcMemo) | Out-Null; $M | ConvertTo-Json -Compress | Set-Content -LiteralPath $SvcMemo -Encoding UTF8 }
 function Test-SvcEligible($S) { $e = Get-ExePath $S.PathName; $e -and -not (Test-Critical $e "$($S.Name) $($S.DisplayName)") -and -not (Test-MsExe $e) }
 function Get-SvcMode($S) { if ($S.StartMode -eq 'Auto') { if ($S.DelayedAutoStart) { 'delayed-auto' } else { 'auto' } } else { $S.StartMode.ToLower() } }
+# Graphics and audio services: switching them off breaks the driver panel or the sound, so they are not offered.
+$DriverSvcRe = '(?i)nvidia|\bamd\b|advanced micro devices|radeon|igfx|intel.*(graphics|display|audio)|realtek|audio|dolby|nahimic|\bdts\b'
+function Test-SvcOffered($S) { (Test-SvcEligible $S) -and "$($S.Name) $($S.DisplayName) $($S.PathName) $(Get-Company (Get-ExePath $S.PathName))" -notmatch $DriverSvcRe }
 function Get-SvcRows {
   $memo = Get-SvcMemo
   foreach ($s in Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -or ($memo.ContainsKey($_.Name) -and $_.StartMode -eq 'Manual') }) {
-    if (-not (Test-SvcEligible $s)) { continue }
+    # one we already switched off stays listed whatever it is, so it can be switched back on
+    if (-not (Test-SvcEligible $s) -or (-not $memo.ContainsKey($s.Name) -and -not (Test-SvcOffered $s))) { continue }
     $co = Get-Company (Get-ExePath $s.PathName)
     @{ key = "svc`t$($s.Name)"; label = $s.DisplayName; sub = "$($s.Name)$(if ($co) { " $Dot $co" })"; state = ($s.StartMode -eq 'Auto') }
   }
@@ -475,7 +479,7 @@ function Get-SvcRows {
 function Set-SvcKey([string]$Key, [bool]$Enable) {
   $f = $Key -split "`t"; $name = $f[1]
   $s = Get-CimInstance Win32_Service | Where-Object { $f[0] -eq 'svc' -and $_.Name -eq $name } | Select-Object -First 1
-  if (-not $s -or -not (Test-SvcEligible $s)) { throw 'service not found or not eligible' }
+  if (-not $s -or -not (Test-SvcEligible $s) -or (-not $Enable -and -not (Test-SvcOffered $s))) { throw 'service not found or not eligible' }
   $was = Get-SvcMode $s; $memo = Get-SvcMemo
   $mode = if ($Enable) { $p = Get-PrevFor $Key; if ($p -and $SvcModes -contains $p.mode) { $p.mode } elseif ($memo.ContainsKey($name)) { $memo[$name] } else { 'auto' } } else { 'demand' }
   Invoke-Row "service $name start= $mode" {
@@ -542,11 +546,11 @@ function Get-KeyRows([string]$Kind) {
         $exe = Get-ExePath ([string]$k.GetValue('UninstallString'))
         $miss = @(); if ($loc -match '^[A-Za-z]:\\') { $miss += , @($loc, (Test-Missing $loc)) }; if ($exe) { $miss += , @($exe, (Test-Missing $exe)) }
         if ($miss.Count -and -not @($miss | Where-Object { -not $_[1] }) -and -not (Test-Critical $exe $name)) {
-          @{ key = "uninstall`t$path"; label = $name; sub = (T 'Introuvable : ' 'Missing: ') + $miss[0][0]; checked = $true }
+          @{ key = "uninstall`t$path"; label = $name; sub = (T 'Introuvable : ' 'Missing: ') + $miss[0][0]; checked = $false }
         }
       } else {
         $exe = Get-ExePath ([string]$k.GetValue(''))
-        if ($exe -and (Test-Missing $exe) -and -not (Test-Critical $exe $k.PSChildName)) { @{ key = "apppath`t$path"; label = $k.PSChildName; sub = (T 'Introuvable : ' 'Missing: ') + $exe; checked = $true } }
+        if ($exe -and (Test-Missing $exe) -and -not (Test-Critical $exe $k.PSChildName)) { @{ key = "apppath`t$path"; label = $k.PSChildName; sub = (T 'Introuvable : ' 'Missing: ') + $exe; checked = $false } }
       }
     }
   }
@@ -556,7 +560,7 @@ function Get-RunRows {
     $k = Get-Item -LiteralPath $root -ErrorAction SilentlyContinue; if (-not $k) { continue }
     foreach ($n in $k.GetValueNames()) {
       $exe = Get-ExePath ([string]$k.GetValue($n, $null, 'DoNotExpandEnvironmentNames'))
-      if ($n -and $exe -and (Test-Missing $exe) -and -not (Test-Critical $exe $n)) { @{ key = "runval`t$root`t$n"; label = $n; sub = (T 'Introuvable : ' 'Missing: ') + $exe; checked = $true } }
+      if ($n -and $exe -and (Test-Missing $exe) -and -not (Test-Critical $exe $n)) { @{ key = "runval`t$root`t$n"; label = $n; sub = (T 'Introuvable : ' 'Missing: ') + $exe; checked = $false } }
     }
   }
 }
@@ -568,7 +572,7 @@ function Get-DeadShortcuts {
     $deep = $r -like '*Start Menu'
     foreach ($f in Get-ChildItem -LiteralPath $r -Filter *.lnk -File -Force -Recurse:$deep -ErrorAction SilentlyContinue) {
       $t = $sh.CreateShortcut($f.FullName).TargetPath
-      if ($t -and (Test-Missing $t) -and -not (Test-Critical $t $f.BaseName)) { @{ key = $f.FullName; label = $f.BaseName; sub = (T 'Cible introuvable : ' 'Target missing: ') + $t; checked = $true } }
+      if ($t -and (Test-Missing $t) -and -not (Test-Critical $t $f.BaseName)) { @{ key = $f.FullName; label = $f.BaseName; sub = (T 'Cible introuvable : ' 'Target missing: ') + $t; checked = $false } }
     }
   }
 }
@@ -766,9 +770,11 @@ function Set-FastestDns {
   $prev = @()
   foreach ($n in $nics) {
     $had = @(Get-NicStatic $n)
+    $change = ($pick.action -eq 'set' -and ($had -join ',') -ne ($pair -join ',')) -or ($pick.action -eq 'auto' -and ($had -or @(Get-NicDns $n) -notcontains $b.ip))
+    if (-not $change) { continue }
     $prev += @{ guid = [string]$n.NetAdapter.InterfaceGuid; alias = $n.InterfaceAlias; servers = $had }
     if ($pick.action -eq 'set') { Invoke-Change "DNS of $($n.InterfaceAlias): $($pair -join ', ')" { Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ServerAddresses $pair -ErrorAction Stop } }
-    elseif ($pick.action -eq 'auto' -and ($had -or @(Get-NicDns $n) -notcontains $b.ip)) {
+    else {
       Invoke-Change "DNS of $($n.InterfaceAlias): automatic (router)" {
         Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
         if (@(Get-NicDns $n) -notcontains $b.ip) { Set-DnsClientServerAddress -InterfaceIndex $n.InterfaceIndex -ServerAddresses $b.ip -ErrorAction Stop } # the router hands out other servers
@@ -778,10 +784,12 @@ function Set-FastestDns {
   Invoke-Change 'flush DNS cache' { Clear-DnsClientCache }
   $vs = if ($pick.other) { (T ', contre {0:N0} ms pour {1}' ', against {0:N0} ms for {1}') -f $pick.other.med, $pick.other.prov } else { '' }
   $note = switch ($pick.action) {
-    'set' { (T '{0} est le plus rapide ici ({1:N0} ms) : r\u00e9gl\u00e9.' '{0} is the fastest here ({1:N0} ms): set.') -f $b.prov, $b.med }
+    'set' { (T '{0} est le plus rapide ici ({1:N0} ms).' '{0} is the fastest here ({1:N0} ms).') -f $b.prov, $b.med }
     'auto' { (T 'Ta box est la plus rapide ici ({0:N0} ms{1}) : DNS automatique, via la box.' 'Your router is the fastest here ({0:N0} ms{1}): automatic DNS, from the router.') -f $b.med, $vs }
     'keep' { (T 'Ton DNS actuel {0} est le plus rapide ({1:N0} ms{2}) : rien n''a \u00e9t\u00e9 chang\u00e9.' 'Your current DNS {0} is the fastest ({1:N0} ms{2}): nothing was changed.') -f $b.ip, $b.med, $vs }
   }
+  # nothing changed: no journal entry, so "Annuler" keeps pointing at the last real change
+  if (-not $prev) { return (Write-Json @{ unchanged = $true; note = $note }) }
   Write-Json @{ prev = $prev; note = $note }
 }
 # undo: back to what each adapter had (empty list = automatic). Only physical adapters, only valid IPv4 addresses (the journal is user-writable).
@@ -944,7 +952,8 @@ function Remove-InactivePicked {
 }
 
 # Measures with a baseline: the first value is kept in %APPDATA%\Cleanamax\baseline.json, later runs show the gap.
-function Write-Measure([string]$Key, [double]$Now, [string]$Unit, [int]$Dec) {
+# $Neutral: a value that moves with the apps that are open is never shown as a problem.
+function Write-Measure([string]$Key, [double]$Now, [string]$Unit, [int]$Dec, [switch]$Neutral) {
   $file = "$env:APPDATA\Cleanamax\baseline.json"
   $b = @{}
   try { foreach ($p in (Get-Content -Raw -LiteralPath $file -ErrorAction Stop | ConvertFrom-Json).PSObject.Properties) { $b[$p.Name] = $p.Value } } catch { }
@@ -952,7 +961,7 @@ function Write-Measure([string]$Key, [double]$Now, [string]$Unit, [int]$Dec) {
   if ($b.ContainsKey($Key)) {
     $v = [double]$b[$Key].v; $d = $Now - $v
     $o.note = (T 'Au d\u00e9part : {0} {1} (le {2}) {3} \u00e9cart {4}{5}' 'At the start: {0} {1} ({2}) {3} change {4}{5}') -f [math]::Round($v, $Dec), $Unit, $b[$Key].d, $Dot, $(if ($d -gt 0) { '+' } else { '' }), [math]::Round($d, $Dec)
-    $o.ok = ($Now -le $v * 1.1)
+    if (-not $Neutral) { $o.ok = ($Now -le $v * 1.1) }
   } else {
     $b[$Key] = @{ v = $Now; d = (Get-Date -Format 'yyyy-MM-dd') }
     New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
@@ -970,9 +979,9 @@ function Get-BootMeasure {
 }
 function Get-RamMeasure {
   $o = Get-CimInstance Win32_OperatingSystem
-  Write-Measure 'ram' (($o.TotalVisibleMemorySize - $o.FreePhysicalMemory) / 1MB) (T 'Go' 'GB') 1
+  Write-Measure 'ram' (($o.TotalVisibleMemorySize - $o.FreePhysicalMemory) / 1MB) (T 'Go' 'GB') 1 -Neutral
 }
-function Get-TimerMeasure { Use-Cm; Write-Measure 'timer' (([Hw]::Timer())[2] / 10000) 'ms' 2 }
+function Get-TimerMeasure { Use-Cm; Write-Measure 'timer' (([Hw]::Timer())[2] / 10000) 'ms' 2 -Neutral }
 
 # ----- Repair -----
 # Run a native tool, print {note} = the last lines it wrote. $Utf16: sfc writes UTF-16. $Strict: a non-zero exit (except 3010 = restart needed) fails.
@@ -994,7 +1003,11 @@ function Invoke-Tool([string]$Exe, [string[]]$A, [switch]$Utf16, [switch]$Strict
 # winget: the upgrades available, parsed with the column starts of the header line (works in any language).
 function Get-WingetRows {
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return $null }
-  $lines = @(winget upgrade --accept-source-agreements --disable-interactivity 2>&1 | Out-String -Stream | ForEach-Object { ($_ -split "`r")[-1] })
+  # Never accepts anything here: an analysis must not agree to terms for the user. If winget asks, the UI offers a button.
+  $lines = @(winget upgrade --disable-interactivity 2>&1 | Out-String -Stream | ForEach-Object { ($_ -split "`r")[-1] })
+  $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
+  $script:WingetAsks = ($code -eq -1978335162) -or ($code -ne 0 -and ($lines -join ' ') -match 'accept-source-agreements') # 0x8A150046: source agreements not accepted
+  if ($script:WingetAsks) { return @() }
   if (-not $lines.Count) { return @() }
   $dash = 0..($lines.Count - 1) | Where-Object { $lines[$_] -match '^-{5,}\s*$' } | Select-Object -First 1
   if ($null -eq $dash -or $dash -lt 1) { return @() }
@@ -1011,7 +1024,18 @@ function Get-WingetRows {
   }
   $rows
 }
-function Write-WingetRows { $r = Get-WingetRows; if ($null -eq $r) { Write-Hidden } else { Write-ListRows $r } }
+function Write-WingetRows {
+  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return (Write-Hidden) }
+  $r = @(Get-WingetRows)
+  if ($script:WingetAsks) { return (Write-Json @{ rows = @(); accept = 'winget-accept'; note = (T 'winget demande d''accepter les conditions de ses sources avant de lister les mises \u00e0 jour.' 'winget asks you to accept the terms of its sources before it lists updates.') }) }
+  Write-ListRows $r
+}
+# Only after the user clicked "accept".
+function Approve-Winget {
+  Invoke-Row 'winget: accept the source agreements' { & winget list --accept-source-agreements --disable-interactivity | Out-Null }
+  $global:LASTEXITCODE = 0
+  Write-Json @{ note = T 'Conditions accept\u00e9es.' 'Terms accepted.' }
+}
 function Update-WingetPicked {
   Write-Each (Invoke-Each (Get-PickedKeys) { param($k)
     $id, $src = $k -split "`t"
@@ -1136,7 +1160,7 @@ function Get-VideoRows {
     $sub += if (-not $enc) { T 'ffmpeg manquant' 'ffmpeg missing' } elseif ($gain -lt 0.1) { T 'd\u00e9j\u00e0 compress\u00e9e, gain faible' 'already compressed, small gain' } else { (T 'gain estim\u00e9 ~' 'estimated gain ~') + ('{0:N0} % ({1})' -f ($gain * 100), (Get-Gb ($f.Bytes * $gain))) }
     $sub += " $Dot $($f.Path)"
     if ($gain -ge 0.25) { $total += $f.Bytes * $gain }
-    $rows += @{ key = $f.Path; label = [IO.Path]::GetFileName($f.Path); sub = $sub; checked = ($gain -ge 0.25) }
+    $rows += @{ key = $f.Path; label = [IO.Path]::GetFileName($f.Path); sub = $sub; checked = $false }
   }
   $note = if ($enc) {
     $t = (T "Encodeur : " "Encoder: ") + $enc.n + $(if ($enc.gpu) { T " (carte graphique)" " (graphics card)" } else { T " (processeur : lent)" " (CPU: slow)" })
@@ -1181,6 +1205,7 @@ function Invoke-Encode([string]$Ff, [string[]]$A, [double]$Dur, [string]$Label, 
 # Checks: the new file has the stream, its duration is within $Tol s of the original, and it is smaller by at least $MinGain.
 function Convert-Media([string]$Src, [string]$Out, [string]$Tmp, [string[]]$A, [string]$Stream, [double]$MinGain, [double]$Tol, [int]$Idx, [int]$N) {
   $ff = Get-Tool 'ffmpeg'; $fp = Get-Tool 'ffprobe'
+  Use-Cm; $why = Test-BinFits $Src; if ($why) { throw $why } # before encoding: it can take hours
   $old = (Get-Item -LiteralPath $Src).Length
   $dur = (Get-VideoInfo $fp $Src).dur
   if ($Stream -eq 'a') { $dur = [double]::Parse((Invoke-Native $fp @('-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', $Src)).out, [Globalization.CultureInfo]::InvariantCulture) }
@@ -1236,12 +1261,13 @@ function Compress-Picked([string]$Kind) {
   $r.bytes = [int64]$script:Freed
   $r.stopped = @($r.failed | Where-Object { $_.reason -eq 'stopped by you' }).Count -gt 0
   $r.failed = @($r.failed | Where-Object { $_.reason -ne 'stopped by you' }) # not failures: left untouched
-  if ($Kind -eq 'video' -and -not (Test-StopAsked) -and (Get-Setting 'shutdown-when-done')) { # Stop on the last file counts too
-    Invoke-Change 'shutdown /s /t 60' { shutdown /s /t 60 /c 'Cleanamax: compression finished' | Out-Null }
-    Set-Setting 'shutdown-when-done' $false # one shot, so a forgotten switch never shuts the PC down later
-    $r.note = T 'Extinction dans 60 secondes. Pour annuler : bouton \u00ab Annuler l''extinction \u00bb.' 'Shutting down in 60 seconds. To cancel: the "Cancel shutdown" button.'
-  }
+  # The app asks for the shutdown (Start-Shutdown) once its whole run is over. Stop on the last file cancels it too.
+  if ($Kind -eq 'video' -and -not (Test-StopAsked) -and (Get-Setting 'shutdown-when-done')) { $r.shutdown = $true }
   Write-Each $r
+}
+function Start-Shutdown {
+  Invoke-Change 'shutdown /s /t 60' { shutdown /s /t 60 /c 'Cleanamax: compression finished' | Out-Null; if ($LASTEXITCODE -ne 0) { throw "shutdown exit $LASTEXITCODE" } }
+  Set-Setting 'shutdown-when-done' $false # one shot, so a forgotten switch never shuts the PC down later
 }
 function Stop-Shutdown {
   Invoke-Change 'shutdown /a' { shutdown /a 2>&1 | Out-Null }
@@ -1255,7 +1281,7 @@ function Get-BigFiles {
 }
 # Duplicates only in the user's own content folders (Desktop, Documents, Downloads, Pictures, Videos, Music; not OneDrive), never in tool/dependency folders
 # or among programs and scripts: identical files there are often copies a tool needs (rustup proxies, venv launchers).
-# >= 4 MB: same size, then SHA-256 of first+last MB, then of the whole file. The newest of each group is kept (unchecked).
+# >= 4 MB: same size, then SHA-256 of first+last MB, then of the whole file. Kept in each group: the newest copy outside Downloads (else the newest). Nothing is ticked.
 $DupSkip = [string[]]($ProjSkip + '.*', 'venv', 'env', 'site-packages', 'target', 'bin', 'obj', 'Packages', 'Library')
 $DupCodeRe = '(?i)\.(exe|dll|sys|so|dylib|jar|pyd|pyc|py|bat|cmd|ps1|lib|a|o|node)$'
 function Get-DupRoots {
@@ -1266,20 +1292,20 @@ function Get-DupRoots {
 function Get-DupRows {
   Use-Cm
   $g = @{}
-  foreach ($l in (Get-DupRoots | ForEach-Object { [Cm]::Dups($_, 4MB, $DupSkip) })) { $h, $b, $t, $p = $l -split '\|', 4; if ($p -match $DupCodeRe) { continue }; if (-not $g[$h]) { $g[$h] = @() }; $g[$h] += [pscustomobject]@{ B = [int64]$b; T = [int64]$t; P = $p } }
+  foreach ($l in [Cm]::Dups([string[]]@(Get-DupRoots), 4MB, $DupSkip)) { $h, $b, $t, $p = $l -split '\|', 4; if ($p -match $DupCodeRe) { continue }; if (-not $g[$h]) { $g[$h] = @() }; $g[$h] += [pscustomobject]@{ B = [int64]$b; T = [int64]$t; P = $p } }
   $rows = @(); $waste = 0; $n = 0
   foreach ($h in ($g.Keys | Sort-Object { ($g[$_].Count - 1) * $g[$_][0].B } -Descending | Select-Object -First 40)) {
-    $n++; $files = @($g[$h] | Sort-Object T -Descending); $keep = $files[0].P; $waste += ($files.Count - 1) * $files[0].B
-    foreach ($f in $files) { $rows += @{ key = "$h`t$keep`t$($f.P)"; label = "[$n] $([IO.Path]::GetFileName($f.P))"; sub = "$(Get-Gb $f.B) $Dot $(if ($f.P -eq $keep) { T 'le plus r\u00e9cent, gard\u00e9' 'newest, kept' } else { T 'copie' 'copy' }) $Dot $($f.P)"; checked = ($f.P -ne $keep) } }
+    $n++; $files = @($g[$h] | Sort-Object @{ e = { $_.P.StartsWith("$env:USERPROFILE\Downloads\", 'OrdinalIgnoreCase') } }, @{ e = 'T'; Descending = $true }); $keep = $files[0].P; $waste += ($files.Count - 1) * $files[0].B
+    foreach ($f in $files) { $rows += @{ key = "$h`t$keep`t$($f.P)"; label = "[$n] $([IO.Path]::GetFileName($f.P))"; sub = "$(Get-Gb $f.B) $Dot $(if ($f.P -eq $keep) { T 'copie gard\u00e9e' 'kept copy' } else { T 'copie' 'copy' }) $Dot $($f.P)"; checked = $false } }
   }
-  Write-ListRows $rows $(if ($n) { T "$n groupes, $(Get-Gb $waste) r\u00e9cup\u00e9rables" "$n groups, $(Get-Gb $waste) recoverable" })
+  Write-ListRows $rows $(if ($n) { T "$n groupe(s), $(Get-Gb $waste) en double" "$n group(s), $(Get-Gb $waste) duplicated" })
 }
 function Remove-DupsPicked {
   Use-Cm; $script:Freed = 0; $script:HashMemo = @{}
   $hash = { param($p) if (-not $script:HashMemo[$p]) { $script:HashMemo[$p] = [Cm]::Hash($p, $false) }; $script:HashMemo[$p] }
   $r = Invoke-Each (Get-PickedKeys) { param($k)
     $h, $keep, $p = $k -split "`t", 3
-    if ($p -ieq $keep) { throw 'newest copy: kept on purpose' }
+    if ($p -ieq $keep) { throw (T 'copie gard\u00e9e expr\u00e8s' 'this copy is kept on purpose') }
     if (-not (Get-DupRoots | Where-Object { $p.StartsWith($_ + '\', 'OrdinalIgnoreCase') }) -or $p -match $DupCodeRe -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { throw 'not a file of your content folders' }
     if (-not (Test-Path -LiteralPath $keep -PathType Leaf)) { throw 'the copy to keep is gone' }
     if ((& $hash $p) -ne $h -or (& $hash $keep) -ne $h) { throw 'the file changed since the analysis' }
@@ -1339,7 +1365,7 @@ function Get-InstallerRows {
 # ----- Empty folders (user profile, 6 levels deep; never AppData, .git, OneDrive...) -----
 function Get-EmptyRows {
   Use-Cm
-  Write-ListRows @([Cm]::Empty($env:USERPROFILE, 6, $ProjSkip) | Sort-Object | ForEach-Object { @{ key = $_; label = $_.Substring($env:USERPROFILE.Length + 1); sub = $_; checked = $true } }) $null
+  Write-ListRows @([Cm]::Empty($env:USERPROFILE, 6, $ProjSkip) | Sort-Object | ForEach-Object { @{ key = $_; label = $_.Substring($env:USERPROFILE.Length + 1); sub = $_; checked = $false } }) $null
 }
 
 # ----- Full uninstaller -----
@@ -1375,10 +1401,13 @@ function Split-Command([string]$C) {
   @($e, $a)
 }
 $UninstalledMemo = "$AppDir\uninstalled.json"
-function Read-Memo { try { @(Get-Content -Raw -LiteralPath $UninstalledMemo -ErrorAction Stop | ConvertFrom-Json) } catch { @() } }
+# PowerShell 5.1 hands a JSON array over as one object: it must go through the pipeline once more. Also unwraps the {"value":[..],"Count":n} files written before that was known.
+function Expand-Memo($E) { foreach ($x in @($E)) { if ($x.key -is [string]) { $x } elseif ($x.value) { Expand-Memo $x.value } } }
+function Read-Memo { try { $j = Get-Content -Raw -LiteralPath $UninstalledMemo -ErrorAction Stop | ConvertFrom-Json; @(Expand-Memo $j) } catch { @() } }
+function Save-Memo($List) { Invoke-Change 'remember the uninstalled programs' { New-Item -ItemType Directory -Force -Path $AppDir | Out-Null; ConvertTo-Json -InputObject @($List) -Compress | Set-Content -LiteralPath $UninstalledMemo -Encoding UTF8 } }
 # apply: run each program's own uninstaller (its window may show), wait, remember what to look for afterwards.
 function Remove-AppsPicked {
-  $memo = @(Read-Memo)
+  $memo = @(Read-Memo); $script:Memo = @() # an array from the start: += on a lone object fails from the 2nd program on
   $r = Invoke-Each (Get-PickedKeys) { param($k)
     $f = $k -split "`t", 2
     if ($f[0] -ne 'uninstall' -or $f[1] -notmatch $UninstallRe) { throw 'key not allowed' }
@@ -1397,15 +1426,38 @@ function Remove-AppsPicked {
     } "program $name, folder '$($rec.loc)' ($e $a)"
     $script:Memo += $rec
   }
-  if ($script:Memo) { Invoke-Change 'remember the uninstalled programs' { New-Item -ItemType Directory -Force -Path $AppDir | Out-Null; ConvertTo-Json -InputObject @(($memo + $script:Memo) | Select-Object -Last 30) -Compress | Set-Content -LiteralPath $UninstalledMemo -Encoding UTF8 } }
+  if ($script:Memo) { Save-Memo @(($memo + $script:Memo) | Select-Object -Last 30) }
   Write-Each $r
+}
+function Get-ProtectedDirs { @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, "$env:SystemDrive\Users") | Where-Object { $_ } }
+# The programs installed now: {name, dirs} (install folder and the uninstaller's folder).
+function Get-InstalledPlaces {
+  foreach ($root in $RegRoots.Uninstall) {
+    if (-not (Test-Path -LiteralPath $root)) { continue }
+    foreach ($k in Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue) {
+      $exe = Get-ExePath (Get-UninstallCmd $k)
+      if ($exe -and (Test-Missing $exe)) { continue } # a dead entry: not installed
+      @{ name = [string]$k.GetValue('DisplayName'); dirs = @(([string]$k.GetValue('InstallLocation')).Trim('"', ' ').TrimEnd('\'); if ($exe) { Split-Path $exe }) }
+    }
+  }
+}
+# $true when a remembered program is back: same name, or an installed program lives in (or around) its folder.
+function Test-Reinstalled($M, $Places) {
+  $loc = "$($M.loc)".TrimEnd('\'); $prot = @(Get-ProtectedDirs)
+  foreach ($p in $Places) {
+    if ($p.name -and $p.name -ieq $M.name) { return $true }
+    foreach ($d in $p.dirs) {
+      if (-not $loc -or $d -notmatch '^[A-Za-z]:\\.' -or $prot -contains $d) { continue }
+      if ($d -ieq $loc -or $d.StartsWith("$loc\", 'OrdinalIgnoreCase') -or $loc.StartsWith("$d\", 'OrdinalIgnoreCase')) { return $true }
+    }
+  }
+  $false
 }
 # A folder the leftovers step may send to the Recycle Bin: absolute, not a system/profile/Program Files folder (or one that holds them), not security software.
 function Test-LeftoverDir([string]$P) {
   if ($P -notmatch '^[A-Za-z]:\\[^\\]+\\[^\\]' -or -not (Test-Path -LiteralPath $P -PathType Container) -or $P -match '\.\.') { return $false }
   $p = $P.TrimEnd('\')
-  $prot = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, "$env:SystemDrive\Users") | Where-Object { $_ }
-  if ($prot | Where-Object { $_ -ieq $p -or $_.StartsWith("$p\", 'OrdinalIgnoreCase') }) { return $false }
+  if (Get-ProtectedDirs | Where-Object { $_ -ieq $p -or $_.StartsWith("$p\", 'OrdinalIgnoreCase') }) { return $false }
   -not $p.StartsWith("$env:SystemRoot\", 'OrdinalIgnoreCase') -and -not (Test-Critical $p '')
 }
 # What a removed program left: its install folder, a dead Uninstall key, and %APPDATA%/%LOCALAPPDATA% folders named exactly like it (the publisher's folder is offered unchecked).
@@ -1414,10 +1466,11 @@ function Get-LeftoverRows {
   if (-not $memo.Count) { return (Write-Hidden) }
   Use-Cm
   $skipNames = 'microsoft', 'windows', 'temp', 'packages', 'programs', 'publishers', 'history', 'crashdumps', 'virtualstore', 'd3dscache', 'comms'
-  $rows = @(); $seen = @{}
+  $rows = @(); $seen = @{}; $kept = @(); $places = @(Get-InstalledPlaces)
   foreach ($m in $memo) {
     $key = if ($m.key -match $UninstallRe) { Get-Item -LiteralPath $m.key -ErrorAction SilentlyContinue }
-    if ($key -and -not (Test-Missing (Get-ExePath (Get-UninstallCmd $key)))) { continue } # still installed (uninstall cancelled or unfinished)
+    if ($key -and -not (Test-Missing (Get-ExePath (Get-UninstallCmd $key)))) { $kept += $m; continue } # still installed (uninstall cancelled or unfinished)
+    if (Test-Reinstalled $m $places) { continue } # back on this PC: forgotten, its folder is not a leftover
     $add = { param($k, $label, $sub, $chk) if (-not $seen[$k]) { $seen[$k] = $true; $script:LeftRows += @{ key = $k; label = $label; sub = $sub; checked = $chk } } }
     $script:LeftRows = @()
     if ($key) { & $add "uninstall`t$($m.key)" "$($m.name)" (T 'Entr\u00e9e de registre morte (sauvegard\u00e9e en .reg)' 'Dead registry entry (backed up as .reg)') $true }
@@ -1431,7 +1484,9 @@ function Get-LeftoverRows {
       }
     }
     $rows += $script:LeftRows
+    if ($script:LeftRows.Count) { $kept += $m } # nothing left of it: forgotten
   }
+  if ($kept.Count -ne $memo.Count) { Save-Memo $kept }
   Write-ListRows $rows (T 'Ce que les programmes d\u00e9sinstall\u00e9s ont laiss\u00e9.' 'What the uninstalled programs left behind.')
 }
 function Remove-LeftoversPicked {
@@ -1446,6 +1501,12 @@ function Remove-LeftoversPicked {
   }
   $reg = @($keys | Where-Object { $_ -like "uninstall`t*" })
   if ($reg.Count) { $r2 = Remove-RegKeys $reg; $r.moved += $r2.moved; $r.failed += $r2.failed; $r.prev = $r2.prev }
+  else { $r.Remove('prev'); $r.noUndo = $true } # folders only: they come back from the Recycle Bin, there is nothing for "Annuler" to restore
+  # A program whose picked leftovers all went is handled: forgotten (what the user left unticked is not offered again).
+  $bad = @($r.failed | ForEach-Object { $_.path }); $done = @($keys | ForEach-Object { ($_ -split "`t", 2)[1] } | Where-Object { $bad -notcontains $_ })
+  $memo = @(Read-Memo)
+  $left = @($memo | Where-Object { $m = $_; $own = @(@($m.key, $m.loc, "$env:APPDATA\$($m.name)", "$env:LOCALAPPDATA\$($m.name)") | Where-Object { $_ }); -not (@($own | Where-Object { $done -contains $_ }).Count -and -not @($own | Where-Object { $bad -contains $_ }).Count) })
+  if ($left.Count -ne $memo.Count) { Save-Memo $left }
   $r.bytes = [int64]$script:Freed
   Write-Each $r
 }
@@ -1551,6 +1612,9 @@ function Invoke-WuClean([bool]$Delete) {
   Write-Json @{ moved = $t[1]; bytes = $t[0]; ignored = $t[2]; failed = @($failed | ForEach-Object { @{ path = $_; reason = 'in use' } }) }
 }
 
+# Bytes gained, never negative. [int64]0: with a plain 0 PowerShell picks the 32-bit Max, which throws above 2.1 GB.
+function Get-Gain($Before, $After) { [math]::Max([int64]0, [int64]($Before - $After)) }
+
 # Recycle Bin (all drives): size from the Shell, apply = Clear-RecycleBin per drive. Real emptying: no undo.
 function Get-BinTotals { $n = 0; $b = 0; try { foreach ($it in (New-Object -ComObject Shell.Application).NameSpace(10).Items()) { $b += [int64]$it.Size; $n++ } } catch { }; @($b, $n) }
 # What the bin holds, by original path (the name Windows shows may hide the extension: taken back from the stored file).
@@ -1573,7 +1637,7 @@ function Invoke-BinClean([bool]$Delete) {
   }
   $left = if ($DryRun) { @(0, 0) } else { Get-BinTotals }
   if ($held.Count) { $still = @{}; foreach ($e in Get-BinEntries) { $still[$e.id] = $true }; foreach ($e in $held) { if ($still[$e.id]) { Write-DelLog 'failed' $e.path 'still in the Recycle Bin' } } }
-  Write-Json @{ moved = $t[1] - $left[1]; bytes = [int64][math]::Max(0, $t[0] - $left[0]); failed = @() }
+  Write-Json @{ moved = $t[1] - $left[1]; bytes = (Get-Gain $t[0] $left[0]); failed = @() }
 }
 
 # Restore point storage of the system drive. MaxSpace comes from WMI (any language); absent / unreadable = hidden row.
@@ -1759,7 +1823,7 @@ function Invoke-WinOldClean {
   } finally { foreach ($k in $keys) { Write-Reg "$vc\$k" 'StateFlags0099' $null $null } }
   $after = if ($DryRun) { $before } else { Get-WinOldBytes }
   foreach ($p in $old) { if (Test-Path -LiteralPath $p) { Write-DelLog 'failed' $p 'still there, entirely or partly' } else { Write-DelLog 'deleted' $p 'by Disk Cleanup' } }
-  Write-Json @{ moved = $keys.Count; bytes = [int64][math]::Max(0, $before - $after); failed = @() }
+  Write-Json @{ moved = $keys.Count; bytes = (Get-Gain $before $after); failed = @() }
 }
 
 # ----- Hibernation file -----

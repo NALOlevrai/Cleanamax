@@ -53,7 +53,8 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "apply": "Stop-Shutdown"
+      "apply": "Stop-Shutdown",
+      "advanced": true
     },
     {
       "id": "ffmpeg-download",
@@ -93,12 +94,12 @@
       "default": false,
       "pick": "check",
       "bin": true,
-      "freed": true,
       "detect": "Get-WavRows",
       "apply": "Compress-Picked 'audio'",
       "slow": true,
       "stop": true,
-      "timeout": 7200
+      "timeout": 7200,
+      "advanced": true
     },
     {
       "id": "video-compress",
@@ -107,8 +108,8 @@
         "en": "Compress videos"
       },
       "desc": {
-        "fr": "AV1 si la carte l'encode, sinon HEVC, même format, audio copié. L'original va à la Corbeille seulement si le nouveau fichier est lisible et au moins 10 % plus léger",
-        "en": "AV1 if the GPU encodes it, else HEVC, same format, audio copied. The original goes to the Recycle Bin only if the new file plays and is at least 10 % smaller"
+        "fr": "AV1 si la carte l’encode, sinon HEVC, même format, audio copié. Qualité très proche mais pas identique. L’original va à la Corbeille si le nouveau fichier est lisible et au moins 10 % plus léger. Peut durer des heures",
+        "en": "AV1 if the card encodes it, else HEVC, same format, audio copied. Quality very close but not identical. The original goes to the Recycle Bin if the new file plays and is at least 10% smaller. Can take hours"
       },
       "kind": "list",
       "group": "tools",
@@ -118,12 +119,30 @@
       "default": false,
       "pick": "check",
       "bin": true,
-      "freed": true,
       "detect": "Get-VideoRows",
       "apply": "Compress-Picked 'video'",
       "slow": true,
       "stop": true,
       "timeout": 21600
+    },
+    {
+      "id": "shutdown-now",
+      "title": {
+        "fr": "Extinction après compression",
+        "en": "Shutdown after compression"
+      },
+      "desc": {
+        "fr": "Extinction après compression",
+        "en": "Shutdown after compression"
+      },
+      "kind": "action",
+      "group": "optional",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "internal": true,
+      "apply": "Start-Shutdown"
     }
   ]
 }

@@ -57,7 +57,8 @@
       "pick": "switch",
       "detect": "Write-ListRows (Get-TaskRows)",
       "apply": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-TaskKey $k $false })",
-      "undo": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-TaskKey $k $true })"
+      "undo": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-TaskKey $k $true })",
+      "advanced": true
     },
     {
       "id": "startup-services",
@@ -78,7 +79,8 @@
       "pick": "switch",
       "detect": "Write-ListRows (Get-SvcRows)",
       "apply": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-SvcKey $k $false })",
-      "undo": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-SvcKey $k $true })"
+      "undo": "Write-Each (Invoke-Each (Get-Targets) { param($k) Set-SvcKey $k $true })",
+      "advanced": true
     },
     {
       "id": "bloatware",
@@ -147,10 +149,10 @@
       "reboot": false,
       "default": false,
       "pick": "check",
-      "freed": true,
       "detect": "Get-LeftoverRows",
       "apply": "Remove-LeftoversPicked",
-      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir"
+      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir",
+      "toBin": true
     },
     {
       "id": "local-ai-explain",
@@ -167,7 +169,8 @@
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "advanced": true
     }
   ]
 }
