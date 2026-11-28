@@ -26,5 +26,10 @@
   "notScanned": "not analyzed yet",
   "toFree": "{size} to free",
   "preview": "Browser preview: sample data, nothing is changed.",
-  "loadError": "Could not load the catalog: {msg}"
+  "loadError": "Could not load the catalog: {msg}",
+  "open": "Open",
+  "skippedRunning": "Skipped, app is running: {names}",
+  "pathsFound": "{n} folder(s) found",
+  "scanning": "Scanning: {name} · {s} s",
+  "confirmBin": "Folders go to the Recycle Bin: you can restore them."
 }

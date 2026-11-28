@@ -48,6 +48,13 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .badge { font-size: 10.5px; font-weight: 500; padding: 1px 7px; border-radius: 9px; background: var(--okBg); color: var(--okFg); }
 .badge.reboot { background: var(--warnBg); color: var(--warnFg); }
 .badge.soon { background: var(--track); color: var(--sub); }
+.row .desc.warn { color: var(--warnFg); }
+.paths { font-size: 11.5px; color: var(--sub); margin-top: 3px; }
+.paths summary { cursor: pointer; }
+.paths div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
+.lrow { padding-left: 28px; min-height: 36px; background: var(--bg); }
+.lrow .p { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow .btn { height: 26px; padding: 0 12px; font-size: 12px; }
 .val { font-size: 12px; color: var(--sub); white-space: nowrap; }
 .val.ok { color: var(--okFg); }
 .val.warn { color: var(--warnFg); }

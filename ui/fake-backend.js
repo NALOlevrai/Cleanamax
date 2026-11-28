@@ -9,6 +9,10 @@ const SAMPLES = {
   'game-bar': { state: false },
   'disk-free': { drives: DRIVES, ok: true },
   'home-free-space': { drives: DRIVES, ok: true },
+  'big-folders': { rows: [{ path: 'D:/Programmes', bytes: 464e9 }, { path: 'C:/Users/you/AppData', bytes: 131e9 }], bytes: 595e9, count: 2 },
+  'known-dev-caches': { rows: [{ path: 'C:/Users/you/.gradle/caches', bytes: 8.8e9 }], bytes: 8.8e9, count: 1 },
+  'dev-package-caches': { bytes: 10.8e9, count: 72756, paths: ['C:/Users/you/.gradle/caches'] },
+  'electron-caches': { bytes: 4.2e9, count: 5921, paths: ['C:/Users/you/AppData/Roaming/Code/Cache'], skipped: ['discord'] },
   'ram-speed': { text: '3200 / 3600 MT/s', ok: false },
 };
 const toggles = {};
@@ -26,6 +30,7 @@ export const fake = {
     return ok();
   },
   journal: async (itemId, undo) => console.log('journal', itemId, undo),
+  reveal: async (path) => console.log('reveal', path),
   reboot: async () => console.log('reboot'),
   openUrl: async (url) => console.log('openUrl', url),
 };

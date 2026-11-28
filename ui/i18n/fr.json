@@ -26,5 +26,10 @@
   "notScanned": "pas encore analysé",
   "toFree": "{size} à libérer",
   "preview": "Aperçu navigateur : données d'exemple, rien n'est modifié.",
-  "loadError": "Impossible de charger le catalogue : {msg}"
+  "loadError": "Impossible de charger le catalogue : {msg}",
+  "open": "Ouvrir",
+  "skippedRunning": "Ignoré car ouvert : {names}",
+  "pathsFound": "{n} dossier(s) concerné(s)",
+  "scanning": "Analyse : {name} · {s} s",
+  "confirmBin": "Les dossiers vont à la corbeille : tu pourras les restaurer."
 }

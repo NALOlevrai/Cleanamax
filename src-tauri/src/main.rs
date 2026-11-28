@@ -9,6 +9,8 @@ use std::{fs, io::Write, os::windows::process::CommandExt, path::PathBuf, proces
 
 const NO_WINDOW: u32 = 0x08000000;
 /// Links the app may open. Anything else is refused.
+const PRELUDE: &str = include_str!("../prelude.ps1");
+const CM_SRC: &str = include_str!("../cm.cs");
 const LINKS: [&str; 1] = ["https://github.com/NALOlevrai/Cleanamax"];
 
 #[derive(serde::Serialize)]
@@ -32,10 +34,11 @@ fn powershell(script: &str) -> Result<PsResult, String> {
     let mut child = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"])
         .creation_flags(NO_WINDOW)
+        .env("CM_SRC", CM_SRC) // C# helpers used by the prelude, compiled on demand
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
     // $Drives = roots of every fixed disk (C:\, D:\...): scripts use it, never a hardcoded C:.
-    let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {{ $_.DeviceID + '\' }})\n{script}\nexit $LASTEXITCODE\n");
+    let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {{ $_.DeviceID + '\' }})\n{PRELUDE}\n{script}\nexit $LASTEXITCODE\n");
     child.stdin.take().ok_or("no stdin")?.write_all(src.as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     Ok(PsResult {
@@ -84,6 +87,25 @@ fn open_url(url: String) -> Result<(), String> {
         .creation_flags(NO_WINDOW).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// A path "Ouvrir" may reveal: absolute, local drive letter (no UNC, no device paths), no "..", no quotes, exists.
+fn reveal_ok(p: &str) -> bool {
+    use std::path::{Component, Path, Prefix};
+    let path = Path::new(p);
+    let mut parts = path.components();
+    matches!(parts.next(), Some(Component::Prefix(x)) if matches!(x.kind(), Prefix::Disk(_)))
+        && matches!(parts.next(), Some(Component::RootDir))
+        && parts.all(|c| matches!(c, Component::Normal(_)))
+        && !p.contains('"') && path.exists()
+}
+
+/// Show a file or folder in Explorer (selected). No shell involved.
+#[tauri::command]
+fn reveal(path: String) -> Result<(), String> {
+    if !reveal_ok(&path) { return Err("path not allowed".into()); }
+    Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\""))
+        .creation_flags(NO_WINDOW).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn reboot() -> Result<(), String> {
     Command::new("shutdown").args(["/r", "/t", "10"]).creation_flags(NO_WINDOW).spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -91,7 +113,7 @@ fn reboot() -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![run_item, read_catalog, journal_append, open_url, reboot])
+        .invoke_handler(tauri::generate_handler![run_item, read_catalog, journal_append, open_url, reveal, reboot])
         .run(tauri::generate_context!())
         .expect("error while running Cleanamax");
 }
@@ -105,6 +127,16 @@ mod tests {
         assert!(!link_ok("https://github.com/NALOlevrai/Cleanamax-evil"));
         assert!(!link_ok("https://evil.com/https://github.com/NALOlevrai/Cleanamax"));
         assert!(!link_ok("https://github.com/NALOlevrai/Cleanamax/ calc.exe"));
+    }
+    #[test]
+    fn reveal_paths() {
+        assert!(reveal_ok(r"C:\Windows"));
+        assert!(!reveal_ok(r"\\server\share"));
+        assert!(!reveal_ok(r"C:\Windows\..\Windows"));
+        assert!(!reveal_ok(r"\\?\C:\Windows"));
+        assert!(!reveal_ok("Windows"));
+        assert!(!reveal_ok(r"C:\no-such-folder-xyz"));
+        assert!(!reveal_ok("C:\\Windows\"x"));
     }
     #[test]
     fn catalog_embedded() { assert!(find_item("game-mode").is_ok() && find_item("nope").is_err()); }

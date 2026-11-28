@@ -13,7 +13,7 @@ Get the single `Cleanamax.exe` from the [Releases](https://github.com/NALOlevrai
 
 ## Security model
 
-The window never sends script text to the system. It sends `(item id, detect|apply|undo)` and Rust runs the PowerShell stored in the catalog embedded in the exe. The webview has a strict CSP (no remote content), only 5 allowed commands, and `open_url` only opens the project's GitHub page.
+The window never sends script text to the system. It sends `(item id, detect|apply|undo)` and Rust runs the PowerShell stored in the catalog embedded in the exe. The webview has a strict CSP (no remote content), only 6 allowed commands, and `open_url` only opens the project's GitHub page. `reveal(path)` (the "Ouvrir" button) only accepts an existing absolute local path (drive letter, no UNC, no `..`, no quotes) and runs `explorer.exe /select,<path>` without a shell. Cleaning scripts only move to the Recycle Bin (never a permanent delete); the helper refuses relative paths and drive roots.
 
 ## Run
 
@@ -31,8 +31,8 @@ npm run preview   # browser preview at http://localhost:5173 (fake data, changes
 
 - `catalog/<module>.json`: modules and their items. The only place to add or edit features.
 - `ui/`: frontend (`app.js` builds the screens, `i18n/` holds the app strings, `fake-backend.js` is the browser-preview fake).
-- `src-tauri/src/main.rs`: five commands (run a catalog item by id, read catalog, write journal, open an allow-listed link, reboot). No feature logic.
-- `tools/`: `validate-catalog.mjs`, `new-item.mjs`, `preview.mjs`.
+- `src-tauri/src/main.rs`: six commands (run a catalog item by id, read catalog, write journal, open an allow-listed link, reveal a path in Explorer, reboot). `prelude.ps1` (PowerShell helpers: `Remove-ToBin`, `Write-Stats`, project finders...) and `cm.cs` (fast folder walker, Recycle Bin call) are embedded too and prepended to every script. No feature logic.
+- `tools/`: `validate-catalog.mjs`, `new-item.mjs`, `preview.mjs`, `run-item.mjs <id> [detect|apply]` (runs one item the way the app does, prints the time; `apply` is real).
 
 Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, itemId, undo}` (`undo` = the action that reverts it, run later by id).
 
@@ -41,7 +41,7 @@ Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, item
 1. `node tools/new-item.mjs performance my-new-setting` (appends a template item), or copy any item in `catalog/performance.json`.
 2. Fill the fields, then `npm run check`.
 
-Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the grey line), `kind`, `group` (must exist in the module's `groups`), `risk`, `recommended`, `reboot`, `default`, and the PowerShell scripts.
+Optional `bin: true` when apply sends to the Recycle Bin. Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the grey line), `kind`, `group` (must exist in the module's `groups`), `risk`, `recommended`, `reboot`, `default`, and the PowerShell scripts.
 
 | kind | looks like | needs |
 |---|---|---|
@@ -49,7 +49,10 @@ Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the gr
 | `clean` | checkbox + size | `apply`; `detect` returns `{"bytes":123,"count":4}` |
 | `check` | read-only value | `detect` returns `{"text":"..."}` or `{"bytes":123}`, plus optional `"ok":true/false` (green/orange) |
 | `action` | "Run" button | `apply` (or `url` to open an https link) |
+| `list` | rows "path · size" + "Ouvrir" button | `detect` returns `{"rows":[{"path","bytes"}]}`, read-only (no `apply`) |
 | `info` | plain text | nothing |
+
+A `clean` detect may also return `"paths":[...]` (folders listed under the row) and `"skipped":[...]` (apps left alone because they run). Helpers from `prelude.ps1` do the usual work: `Write-Stats (Get-DevCaches)` for detect, `Remove-AllToBin (Get-DevCaches)` for apply.
 
 Never hardcode `C:`. Every script gets `$Drives` (roots of all fixed disks, e.g. `C:\`, `D:\`): loop over it to scan or clean any drive. A `detect` may return `{"drives":[{"letter","label","free","total","type"}]}` (see `disk-free`): the row and the sidebar widget then list every drive.
 

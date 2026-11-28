@@ -24,15 +24,16 @@
         "en": "Biggest folders"
       },
       "desc": {
-        "fr": "Lecture seule : où part ton espace",
-        "en": "Read-only: where your space goes"
+        "fr": "Lecture seule : les 20 plus gros dossiers de ton profil et de chaque disque",
+        "en": "Read-only: the 20 biggest folders of your profile and of each drive"
       },
-      "kind": "action",
+      "kind": "list",
       "group": "tools",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Rows (Get-BigFolders)"
     },
     {
       "id": "big-files",
@@ -58,15 +59,16 @@
         "en": "Known developer caches"
       },
       "desc": {
-        "fr": "Taille de chaque cache, sans rien supprimer",
-        "en": "Size of each cache, nothing deleted"
+        "fr": "Lecture seule : taille de chaque cache, rien n'est supprimé (le nettoyage est dans Nettoyage)",
+        "en": "Read-only: size of each cache, nothing deleted (cleaning is in Cleaning)"
       },
-      "kind": "check",
+      "kind": "list",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Rows (Get-DevCacheSizes)"
     },
     {
       "id": "duplicates",

@@ -4,9 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const KINDS = ['toggle', 'clean', 'check', 'action', 'info'];
+const KINDS = ['toggle', 'clean', 'check', 'action', 'info', 'list'];
 const RISKS = ['safe', 'check', 'project'];
 const BOOLS = ['recommended', 'reboot', 'default'];
+const OPTIONAL_BOOLS = ['bin']; // bin: apply sends to the Recycle Bin (no "permanent" warning)
 const SCRIPTS = ['detect', 'apply', 'undo'];
 const errors = [];
 const err = (where, msg) => errors.push(`${where}: ${msg}`);
@@ -40,7 +41,10 @@ for (const f of files) {
     if (!RISKS.includes(i.risk)) err(w, `risk "${i.risk}" must be one of ${RISKS.join('/')}`);
     if (!(i.group in (m.groups ?? {}))) err(w, `group "${i.group}" is not declared in this module's "groups"`);
     for (const b of BOOLS) if (typeof i[b] !== 'boolean') err(w, `"${b}" must be true or false`);
+    for (const b of OPTIONAL_BOOLS) if (b in i && typeof i[b] !== 'boolean') err(w, `"${b}" must be true or false`);
     for (const s of SCRIPTS) if (s in i && (typeof i[s] !== 'string' || !i[s].trim())) err(w, `"${s}" must be a non-empty PowerShell string (or removed)`);
+    if (i.kind === 'list' && !i.detect) err(w, 'a list needs "detect" returning {"rows":[{"path","bytes"}]}');
+    if (i.kind === 'list' && i.apply) err(w, 'a list is read-only: remove "apply"');
     if (i.kind === 'toggle' && !!i.apply !== !!i.undo) err(w, 'a toggle needs both "apply" and "undo" (or neither, to stay "soon")');
   }
 }

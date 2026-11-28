@@ -115,15 +115,18 @@
         "en": "GPU shader caches"
       },
       "desc": {
-        "fr": "Recréés au prochain lancement des jeux",
-        "en": "Rebuilt next time games start"
+        "fr": "NVIDIA DXCache / GLCache : recréés au prochain lancement des jeux (le 1er lancement peut saccader)",
+        "en": "NVIDIA DXCache / GLCache: rebuilt next time games start (first launch may stutter)"
       },
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "Write-Stats (Get-GpuCaches)",
+      "apply": "Remove-AllToBin (Get-GpuCaches)",
+      "bin": true
     },
     {
       "id": "crash-dumps",
@@ -268,15 +271,18 @@
         "en": "\"-updater\" folders"
       },
       "desc": {
-        "fr": "Restes de mises à jour automatiques",
-        "en": "Leftovers of auto-updates"
+        "fr": "Dossiers « -updater » de %LOCALAPPDATA% : l'appli re-télécharge sa mise à jour si besoin. Va à la corbeille",
+        "en": "\"-updater\" folders in %LOCALAPPDATA%: the app re-downloads its update if needed. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-UpdaterFolders)",
+      "apply": "Remove-AllToBin (Get-UpdaterFolders)",
+      "bin": true
     },
     {
       "id": "electron-caches",
@@ -285,15 +291,18 @@
         "en": "Electron app caches"
       },
       "desc": {
-        "fr": "Discord, Slack, VS Code… se reconstruisent",
-        "en": "Discord, Slack, VS Code… rebuild themselves"
+        "fr": "Cache, Code Cache, GPUCache de Discord, Slack, VS Code… Se recrée tout seul. Les applis ouvertes sont ignorées. Va à la corbeille",
+        "en": "Cache, Code Cache, GPUCache of Discord, Slack, VS Code… Rebuilds itself. Running apps are skipped. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-ElectronCaches)",
+      "apply": "Remove-AllToBin (Get-ElectronCaches)",
+      "bin": true
     },
     {
       "id": "dev-package-caches",
@@ -302,15 +311,18 @@
         "en": "Developer caches"
       },
       "desc": {
-        "fr": "Gradle, npm, pip, cargo, NuGet, pnpm : retéléchargés au besoin",
-        "en": "Gradle, npm, pip, cargo, NuGet, pnpm: re-downloaded when needed"
+        "fr": "Gradle, npm, pip, uv, cargo, NuGet, pnpm : retéléchargés au prochain build (le 1er build sera plus lent). Va à la corbeille",
+        "en": "Gradle, npm, pip, uv, cargo, NuGet, pnpm: re-downloaded on next build (first build is slower). Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-DevCaches)",
+      "apply": "Remove-AllToBin (Get-DevCaches)",
+      "bin": true
     },
     {
       "id": "game-shader-caches",
@@ -438,15 +450,18 @@
         "en": "Godot cache (.godot)"
       },
       "desc": {
-        "fr": "Régénéré à la prochaine ouverture du projet",
-        "en": "Rebuilt next time you open the project"
+        "fr": "Les dossiers imported et shader_cache de .godot : Godot les recrée à la prochaine ouverture (réimport un peu long). Va à la corbeille",
+        "en": "The imported and shader_cache folders of .godot: Godot rebuilds them next time you open the project (re-import takes a while). Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "projects",
       "risk": "project",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-ProjectLeftovers 'godot')",
+      "apply": "Remove-AllToBin (Get-ProjectLeftovers 'godot')",
+      "bin": true
     },
     {
       "id": "unreal-cache",
@@ -455,15 +470,18 @@
         "en": "Unreal cache"
       },
       "desc": {
-        "fr": "Intermediate, Saved, DerivedDataCache : plusieurs Go",
-        "en": "Intermediate, Saved, DerivedDataCache: several GB"
+        "fr": "Intermediate, Saved, DerivedDataCache : le projet se recompile. Attention, Saved peut contenir tes sauvegardes de test. Va à la corbeille",
+        "en": "Intermediate, Saved, DerivedDataCache: the project recompiles. Careful, Saved can hold your test saves. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "projects",
       "risk": "project",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-ProjectLeftovers 'unreal')",
+      "apply": "Remove-AllToBin (Get-ProjectLeftovers 'unreal')",
+      "bin": true
     },
     {
       "id": "gradle-build",
@@ -472,15 +490,18 @@
         "en": "Gradle / Android build folders"
       },
       "desc": {
-        "fr": "Recompilés au prochain build",
-        "en": "Rebuilt on next build"
+        "fr": "Dossiers build et app/build des projets Gradle : le projet se recompile au prochain lancement. Va à la corbeille",
+        "en": "build and app/build folders of Gradle projects: the project recompiles on next launch. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "projects",
       "risk": "project",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-ProjectLeftovers 'gradle')",
+      "apply": "Remove-AllToBin (Get-ProjectLeftovers 'gradle')",
+      "bin": true
     },
     {
       "id": "big-videos",
@@ -489,15 +510,16 @@
         "en": "Big videos"
       },
       "desc": {
-        "fr": "Liste à cocher, rien n'est choisi pour toi",
-        "en": "Pick from a list, nothing is chosen for you"
+        "fr": "Les 20 plus grosses vidéos (+ de 500 Mo) : lecture seule, rien n'est supprimé",
+        "en": "The 20 biggest videos (500 MB+): read-only, nothing is deleted"
       },
-      "kind": "clean",
+      "kind": "list",
       "group": "projects",
       "risk": "project",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Rows (Get-BigVideos)"
     }
   ]
 }

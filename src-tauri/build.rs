@@ -12,6 +12,6 @@ fn main() {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("catalog_files.rs");
     std::fs::write(out, format!("[{list}]")).unwrap();
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(&["run_item", "read_catalog", "journal_append", "open_url", "reboot"]),
+        tauri_build::AppManifest::new().commands(&["run_item", "read_catalog", "journal_append", "open_url", "reveal", "reboot"]),
     )).unwrap()
 }

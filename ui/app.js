@@ -21,6 +21,7 @@ const st = {
   sel: {},      // item id -> checked / switched on
   scanned: {},  // module id -> true after "Analyser"
   busy: false, reboot: false,
+  progress: null, // {title, start} of the item being analysed
 };
 
 // An item is "soon" (disabled) until it has the scripts its kind needs.
@@ -30,6 +31,7 @@ const soon = (i) => ({
   toggle: !(i.apply && i.undo),
   action: !(i.apply || i.url),
   clean: !i.apply,
+  list: !i.detect,
 })[i.kind];
 
 const opposite = (f) => (f === 'apply' ? 'undo' : 'apply');
@@ -45,10 +47,15 @@ async function detect(i) {
 async function scan() {
   const mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]];
   st.busy = true; render();
+  const tick = setInterval(renderBar, 1000); // elapsed seconds; the scripts run in Rust, the UI stays free
   for (const m of mods) {
-    for (const i of m.items) if (i.detect && !soon(i)) await detect(i);
+    for (const i of m.items) if (i.detect && !soon(i)) {
+      st.progress = { title: L(i.title), start: Date.now() }; renderBar();
+      await detect(i);
+    }
     st.scanned[m.id] = true;
   }
+  clearInterval(tick); st.progress = null;
   st.busy = false; render();
 }
 
@@ -100,10 +107,11 @@ async function undo(done) {
 
 function confirmDialog(list) {
   const d = $('confirm');
-  const lost = list.filter(({ i, field }) => !i[opposite(field)]).map(({ i }) => L(i.title));
+  const lost = list.filter(({ i, field }) => !i[opposite(field)] && !i.bin).map(({ i }) => L(i.title));
   d.innerHTML = `<form method="dialog"><h2>${t('confirmTitle')}</h2>
     <ul>${list.map(({ i }) => `<li>${esc(L(i.title))}</li>`).join('')}</ul>
     ${list.some(({ i }) => i.reboot) ? `<p class="note">${t('confirmRebootNote')}</p>` : ''}
+    ${list.some(({ i }) => i.bin) ? `<p class="note">${t('confirmBin')}</p>` : ''}
     ${lost.length ? `<p class="note">${esc(t('confirmIrreversible', { names: lost.join(', ') }))}</p>` : ''}
     <div class="btns"><button class="btn" value="cancel">${t('cancel')}</button><button class="btn primary" value="ok" autofocus>${t('confirmOk')}</button></div></form>`;
   d.returnValue = ''; // Esc keeps the previous value, which would read as "ok"
@@ -137,6 +145,19 @@ function value(i) {
   return txt ? `<span class="val${cls}">${esc(txt)}</span>` : '';
 }
 
+// Under a row: apps skipped because they were running, and the folders a clean would touch.
+function extra(i) {
+  const r = st.res[i.id];
+  if (!r) return '';
+  return (r.skipped?.length ? `<div class="desc warn">${esc(t('skippedRunning', { names: r.skipped.join(', ') }))}</div>` : '')
+    + (r.paths?.length ? `<details class="paths"><summary>${t('pathsFound', { n: r.paths.length })}</summary>${r.paths.map((p) => `<div>${esc(p)}</div>`).join('')}</details>` : '');
+}
+
+// Read-only list items: one row per {path, bytes}, with an "Ouvrir" button.
+function listRows(i) {
+  return (st.res[i.id]?.rows ?? []).map((r, n) => `<div class="row lrow"><div class="txt p" title="${esc(r.path)}">${esc(r.path)}</div><span class="val">${fmt(r.bytes)}</span><button class="btn" data-reveal="${i.id}" data-n="${n}">${t('open')}</button></div>`).join('');
+}
+
 function row(i) {
   const off = soon(i) ? ' disabled' : '';
   const name = esc(L(i.title));
@@ -148,7 +169,7 @@ function row(i) {
   const badges = (i.recommended ? `<span class="badge">${t('recommended')}</span>` : '')
     + (i.reboot ? `<span class="badge reboot">${t('reboot')}</span>` : '')
     + (soon(i) ? `<span class="badge soon">${t('soon')}</span>` : '');
-  return `<div class="row${soon(i) ? ' soon' : ''}">${lead}<div class="txt"><div class="title">${name}${badges}</div><div class="desc">${esc(L(i.desc))}</div></div>${i.kind === 'clean' ? value(i) : end}</div>`;
+  return `<div class="row${soon(i) ? ' soon' : ''}">${lead}<div class="txt"><div class="title">${name}${badges}</div><div class="desc">${esc(L(i.desc))}</div>${extra(i)}</div>${i.kind === 'clean' ? value(i) : end}</div>${i.kind === 'list' ? listRows(i) : ''}`;
 }
 
 function groups(m) {
@@ -179,18 +200,25 @@ function render() {
   $('list').scrollTop = list;
   $('banner').hidden = !st.reboot;
   $('banner').innerHTML = `<span>${t('rebootBanner')}</span><div class="btns"><button class="btn" data-act="later">${t('rebootLater')}</button><button class="btn primary" data-act="reboot">${t('rebootNow')}</button></div>`;
+  renderBar();
+}
+
+function renderBar() {
   const n = pending().length;
   const scanned = st.cur === 'home' ? st.mods.some((x) => st.scanned[x.id]) : st.scanned[st.cur];
-  $('bar').innerHTML = `<span class="info">${scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst')}</span>
+  const p = st.busy && st.progress;
+  const info = p ? t('scanning', { name: p.title, s: Math.floor((Date.now() - p.start) / 1000) }) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
+  $('bar').innerHTML = `<span class="info">${esc(info)}</span>
     <div class="btns"><button class="btn" data-act="scan"${st.busy ? ' disabled' : ''}>${st.busy ? t('analyzing') : t('analyze')}</button>
     <button class="btn primary" data-act="apply"${st.busy || !n ? ' disabled' : ''}>${t('apply')}</button></div>`;
 }
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act]');
+  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act],[data-reveal]');
   if (!el || el.disabled) return;
-  const { nav, toggle, run, act } = el.dataset;
-  if (nav) { st.cur = nav; render(); }
+  const { nav, toggle, run, act, reveal, n } = el.dataset;
+  if (reveal) backend.reveal(st.res[reveal]?.rows?.[n]?.path).catch(() => {});
+  else if (nav) { st.cur = nav; render(); }
   else if (toggle) { st.sel[toggle] = !st.sel[toggle]; render(); }
   else if (run) {
     const i = st.items[run];

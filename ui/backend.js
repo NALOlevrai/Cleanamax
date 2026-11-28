@@ -8,6 +8,7 @@ const real = {
   // field = "detect" | "apply" | "undo": Rust runs that script of the item (by id). Returns {code, stdout, stderr}
   run: (item, field) => call('run_item', { itemId: item.id, action: field }),
   journal: (itemId, undo) => call('journal_append', { itemId, undo }),
+  reveal: (path) => call('reveal', { path }),
   reboot: () => call('reboot'),
   openUrl: (url) => call('open_url', { url }),
 };
