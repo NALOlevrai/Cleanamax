@@ -19,6 +19,8 @@ const SAMPLES = {
   'gradle-build': { bytes: 613e6, count: 2312, paths: ['D:\\Projects\\app\\build', 'D:\\Projects\\app\\app\\build'] },
   'big-videos': { rows: [{ path: 'D:\\Videos\\OBS\\2026-01-13 15-27-00.mp4', bytes: 1.96e9 }, { path: 'D:\\Videos\\OBS\\2025-11-16 16-48-23.mp4', bytes: 1.95e9 }], bytes: 3.9e9, count: 2 },
   'ram-speed': { text: '3200 / 3600 MT/s', ok: false },
+  'usb-suspend': { hidden: true },
+  'refresh-rate': { state: false, note: 'DISPLAY1 60/144 Hz' },
 };
 const toggles = {};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

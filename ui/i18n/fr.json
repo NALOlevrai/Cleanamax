@@ -31,6 +31,7 @@
   "skippedRunning": "Ignoré car ouvert : {names}",
   "pathsFound": "{n} dossier(s) concerné(s)",
   "scanning": "Analyse : {name} · {s} s",
+  "applying": "Application : {name} · {s} s",
   "confirmBin": "Les dossiers vont à la corbeille : tu pourras les restaurer.",
   "movedBin": "{n} dossiers mis à la corbeille, {f} ignorés (utilisés ou trop longs)",
   "cleaned": "{n} éléments nettoyés, {f} ignorés (utilisés ou trop longs)",

@@ -68,7 +68,10 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .btn:disabled { opacity: .45; }
 
 #bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 40px; border-top: 1px solid var(--line); background: var(--side); }
+#bar { position: relative; }
 #bar .info { color: var(--sub); }
+.prog { position: absolute; left: 0; right: 0; top: -1px; height: 3px; background: var(--track); }
+.prog i { display: block; height: 100%; background: var(--accent); transition: width .25s; }
 .btns { display: flex; gap: 8px; }
 #banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 40px 12px; padding: 10px 14px; border-radius: 10px; background: var(--warnBg); color: var(--warnFg); }
 #banner[hidden], #toast[hidden] { display: none; }

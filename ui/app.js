@@ -21,7 +21,7 @@ const st = {
   sel: {},      // item id -> checked / switched on
   scanned: {},  // module id -> true after "Analyser"
   busy: false, reboot: false,
-  progress: null, // {title, start} of the item being analysed
+  progress: null, // {title, start, done, total, key} of the item being analysed / applied
 };
 
 // An item is "soon" (disabled) until it has the scripts its kind needs.
@@ -48,9 +48,11 @@ async function scan() {
   const mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]];
   st.busy = true; render();
   const tick = setInterval(renderBar, 1000); // elapsed seconds; the scripts run in Rust, the UI stays free
+  const total = mods.reduce((n, m) => n + m.items.filter((i) => i.detect && !soon(i)).length, 0);
+  let done = 0;
   for (const m of mods) {
     for (const i of m.items) if (i.detect && !soon(i)) {
-      st.progress = { title: L(i.title), start: Date.now() }; renderBar();
+      st.progress = { title: L(i.title), start: Date.now(), done: done++, total, key: 'scanning' }; renderBar();
       await detect(i);
     }
     st.scanned[m.id] = true;
@@ -65,7 +67,7 @@ function pending() {
   for (const m of st.mods) {
     if (!st.scanned[m.id]) continue;
     for (const i of m.items) {
-      if (soon(i)) continue;
+      if (soon(i) || st.res[i.id]?.hidden) continue;
       const on = !!st.sel[i.id];
       if (i.kind === 'clean' && on && st.res[i.id]?.bytes !== 0) out.push({ i, field: 'apply' });
       if (i.kind === 'toggle') {
@@ -80,7 +82,9 @@ function pending() {
 async function execute(list) {
   st.busy = true; render();
   const done = [], sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
+  const tick = setInterval(renderBar, 1000);
   for (const { i, field } of list) {
+    st.progress = { title: L(i.title), start: Date.now(), done: done.length, total: list.length, key: 'applying' }; renderBar();
     const r = await backend.run(i, field).catch((e) => ({ code: -1, stderr: String(e) }));
     if (r.code !== 0) { toast(/scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : t('failed', { name: L(i.title) })); break; }
     try { const o = JSON.parse(r.stdout); if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] }); } catch { /* toggles print nothing */ }
@@ -89,6 +93,7 @@ async function execute(list) {
     done.push({ i, field });
     if (i.reboot) st.reboot = true;
   }
+  clearInterval(tick); st.progress = null;
   for (const { i } of done) if (i.detect) await detect(i);
   st.busy = false; render();
   if (done.length) {
@@ -105,10 +110,14 @@ async function execute(list) {
 
 async function undo(done) {
   st.busy = true; render();
+  const tick = setInterval(renderBar, 1000);
+  let n = 0;
   for (const { i, field } of [...done].reverse()) {
+    st.progress = { title: L(i.title), start: Date.now(), done: n++, total: done.length, key: 'applying' }; renderBar();
     await backend.run(i, opposite(field)).catch(() => {});
     if (i.detect) await detect(i);
   }
+  clearInterval(tick); st.progress = null;
   st.busy = false; render(); toast(t('undone'));
 }
 
@@ -156,7 +165,8 @@ function value(i) {
 function extra(i) {
   const r = st.res[i.id];
   if (!r) return '';
-  return (r.skipped?.length ? `<div class="desc warn">${esc(t('skippedRunning', { names: r.skipped.join(', ') }))}</div>` : '')
+  return (r.note ? `<div class="desc">${esc(r.note)}</div>` : '')
+    + (r.skipped?.length ? `<div class="desc warn">${esc(t('skippedRunning', { names: r.skipped.join(', ') }))}</div>` : '')
     + (r.paths?.length ? `<details class="paths"><summary>${t('pathsFound', { n: r.paths.length })}</summary>${r.paths.map((p) => `<div>${esc(p)}</div>`).join('')}</details>` : '');
 }
 
@@ -183,14 +193,14 @@ function groups(m) {
   const order = Object.keys(m.groups ?? {});
   for (const i of m.items) if (!order.includes(i.group)) order.push(i.group);
   return order.map((g) => {
-    const items = m.items.filter((i) => i.group === g);
+    const items = m.items.filter((i) => i.group === g && !st.res[i.id]?.hidden); // a detect can say {hidden:true}: not relevant on this PC
     return items.length ? `<section><div class="group-head">${esc(L(m.groups?.[g]) || g)}</div><div class="panel">${items.map(row).join('')}</div></section>` : '';
   }).join('');
 }
 
 function homeModules() {
   const rows = st.mods.filter((m) => m.id !== 'home').map((m) => {
-    const items = m.items.filter((i) => st.res[i.id]);
+    const items = m.items.filter((i) => st.res[i.id] && !st.res[i.id].hidden);
     const free = items.filter((i) => i.kind === 'clean').reduce((s, i) => s + (st.res[i.id].bytes || 0), 0);
     const status = st.scanned[m.id] ? [t('moduleStatus', { n: items.length }), free ? t('toFree', { size: fmt(free) }) : ''].filter(Boolean).join(' · ') : t('notScanned');
     return `<button class="row nav" style="width:100%;height:auto;min-height:46px;padding:6px 14px;border-radius:0" data-nav="${m.id}">${svg(m.icon)}<span class="txt"><span>${esc(L(m.title))}</span></span><span class="val">${esc(status)}</span></button>`;
@@ -214,8 +224,9 @@ function renderBar() {
   const n = pending().length;
   const scanned = st.cur === 'home' ? st.mods.some((x) => st.scanned[x.id]) : st.scanned[st.cur];
   const p = st.busy && st.progress;
-  const info = p ? t('scanning', { name: p.title, s: Math.floor((Date.now() - p.start) / 1000) }) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
-  $('bar').innerHTML = `<span class="info">${esc(info)}</span>
+  const info = p ? t(p.key, { name: p.title, s: Math.floor((Date.now() - p.start) / 1000) }) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
+  const pct = p ? Math.round((p.done / p.total) * 100) : 0;
+  $('bar').innerHTML = `${p ? `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` : ''}<span class="info">${esc(info)}</span>
     <div class="btns"><button class="btn" data-act="scan"${st.busy ? ' disabled' : ''}>${st.busy ? t('analyzing') : t('analyze')}</button>
     <button class="btn primary" data-act="apply"${st.busy || !n ? ' disabled' : ''}>${t('apply')}</button></div>`;
 }

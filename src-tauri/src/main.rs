@@ -2,8 +2,7 @@
 // Keep Rust tiny: all feature logic lives in catalog/*.json (PowerShell snippets).
 // Security: the webview never sends script text. It sends (item id, action) and Rust runs the
 // script stored in the catalog embedded in this exe. Nothing from the UI is put in a script.
-// TODO(admin): the app runs unelevated for now. Later: add a requireAdministrator
-// manifest (or relaunch elevated) for items that need HKLM / services / DISM.
+// Admin: the release exe carries a requireAdministrator manifest (build.rs), so HKLM / services / powercfg scripts just work.
 
 use std::{collections::HashMap, fs, io::Write, os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::{Mutex, OnceLock}};
 
@@ -30,16 +29,19 @@ fn find_item(id: &str) -> Result<&'static serde_json::Value, String> {
 }
 
 /// Run PowerShell source (fed through stdin, so no quoting problems).
-/// `analysed` (hex of the newline-separated paths) becomes $AnalysedHex: hex has no quote or syntax characters, so it cannot change the script.
-fn powershell(script: &str, analysed: Option<&str>) -> Result<PsResult, String> {
+/// `analysed` (hex of the newline-separated paths) becomes $AnalysedHex, `prev` (hex of the JSON saved when the item was applied) becomes $PrevHex:
+/// hex has no quote or syntax characters, so neither can change the script.
+fn powershell(script: &str, analysed: Option<&str>, prev: Option<&str>) -> Result<PsResult, String> {
     let mut child = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"])
         .creation_flags(NO_WINDOW)
         .env("CM_SRC", CM_SRC) // C# helpers used by the prelude, compiled on demand
+        .env("CM_DRYRUN", "") // dry run is for tools/run-item.mjs only
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
     // $Drives = roots of every fixed disk (C:\, D:\...): scripts use it, never a hardcoded C:.
-    let hex = analysed.map(|h| format!("$AnalysedHex='{h}'\n")).unwrap_or_default();
+    let hex = analysed.map(|h| format!("$AnalysedHex='{h}'\n")).unwrap_or_default()
+        + &prev.map(|h| format!("$PrevHex='{h}'\n")).unwrap_or_default();
     let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {{ $_.DeviceID + '\' }})\n{hex}{PRELUDE}\n{script}\nexit $LASTEXITCODE\n");
     child.stdin.take().ok_or("no stdin")?.write_all(src.as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
@@ -54,6 +56,24 @@ fn powershell(script: &str, analysed: Option<&str>) -> Result<PsResult, String> 
 fn analysed() -> &'static Mutex<HashMap<String, Vec<String>>> {
     static A: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
     A.get_or_init(Default::default)
+}
+
+/// "prev" saved by the last apply of each item, waiting for journal_append to write it into the journal.
+fn pending_prev() -> &'static Mutex<HashMap<String, serde_json::Value>> {
+    static P: OnceLock<Mutex<HashMap<String, serde_json::Value>>> = OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+fn journal_file() -> Result<PathBuf, String> {
+    Ok(PathBuf::from(std::env::var("APPDATA").map_err(|e| e.to_string())?).join("Cleanamax").join("journal.json"))
+}
+
+/// The "prev" of the newest journal entry of this item (what it looked like before the last apply), as hex of {"prev": ...} (read by the scripts as $Prev.prev).
+/// A newer entry without "prev" (an undo, or a clean) means nothing to restore.
+fn last_prev_hex(item_id: &str) -> Option<String> {
+    let all: Vec<serde_json::Value> = serde_json::from_str(&fs::read_to_string(journal_file().ok()?).ok()?).ok()?;
+    let prev = all.iter().rev().find(|e| e["itemId"] == item_id)?.get("prev")?;
+    (!prev.is_null()).then(|| serde_json::json!({ "prev": prev }).to_string().bytes().map(|b| format!("{b:02x}")).collect())
 }
 
 /// A folder a clean may touch: absolute local path (see reveal_ok), below a drive root, still existing.
@@ -79,7 +99,14 @@ async fn run_item(item_id: String, action: String) -> Result<PsResult, String> {
             .iter().filter(|p| trash_ok(p)).cloned().collect();
         Some(paths.join("\n").bytes().map(|b| format!("{b:02x}")).collect::<String>())
     } else { None };
-    let res = tauri::async_runtime::spawn_blocking(move || powershell(script, hex.as_deref())).await.map_err(|e| e.to_string())??;
+    let prev = if action == "undo" { last_prev_hex(&item_id) } else { None };
+    let res = tauri::async_runtime::spawn_blocking(move || powershell(script, hex.as_deref(), prev.as_deref())).await.map_err(|e| e.to_string())??;
+    // An apply may print {"prev": ...}: what it replaced. It goes to the journal with the next journal_append, never through the UI.
+    if action == "apply" && res.code == 0 {
+        if let Some(p) = serde_json::from_str::<serde_json::Value>(&res.stdout).ok().and_then(|v| v.get("prev").cloned()) {
+            pending_prev().lock().unwrap().insert(item_id.clone(), p);
+        }
+    }
     if bin && action == "detect" && res.code == 0 {
         analysed().lock().unwrap().insert(item_id, detected_paths(&res.stdout));
     }
@@ -89,19 +116,20 @@ async fn run_item(item_id: String, action: String) -> Result<PsResult, String> {
 #[tauri::command]
 fn read_catalog() -> Result<&'static Vec<serde_json::Value>, String> { catalog() }
 
-/// Append {time, itemId, undo} to %APPDATA%\Cleanamax\journal.json. `undo` is the action that reverts it
+/// Append {time, itemId, undo[, prev]} to %APPDATA%\Cleanamax\journal.json. `prev` = the state the last apply replaced. `undo` is the action that reverts it
 /// ("apply" | "undo"), or null if it cannot be reverted. Undo later goes through run_item, never script text.
 #[tauri::command]
 fn journal_append(item_id: String, undo: Option<String>) -> Result<(), String> {
     find_item(&item_id)?;
     if undo.as_deref().is_some_and(|u| u != "apply" && u != "undo") { return Err("bad undo".into()); }
-    let dir = PathBuf::from(std::env::var("APPDATA").map_err(|e| e.to_string())?).join("Cleanamax");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join("journal.json");
+    let file = journal_file()?;
+    fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
     let mut all: Vec<serde_json::Value> = fs::read_to_string(&file).ok()
         .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    all.push(serde_json::json!({ "time": secs, "itemId": item_id, "undo": undo }));
+    let mut entry = serde_json::json!({ "time": secs, "itemId": item_id, "undo": undo });
+    if let Some(p) = pending_prev().lock().unwrap().remove(&item_id) { entry["prev"] = p; }
+    all.push(entry);
     fs::write(&file, serde_json::to_string_pretty(&all).unwrap()).map_err(|e| e.to_string())
 }
 
@@ -178,6 +206,12 @@ mod tests {
     fn bin_apply_needs_a_scan() {
         let r = tauri::async_runtime::block_on(run_item("dev-package-caches".into(), "apply".into()));
         assert_eq!(r.err().as_deref(), Some("scan first"));
+    }
+    #[test]
+    fn toggles_have_apply_and_undo() {
+        for m in catalog().unwrap() { for i in m["items"].as_array().unwrap() {
+            if i["kind"] == "toggle" { assert_eq!(i["apply"].is_string(), i["undo"].is_string(), "{}", i["id"]); }
+        } }
     }
     #[test]
     fn catalog_embedded() { assert!(find_item("game-mode").is_ok() && find_item("nope").is_err()); }

@@ -14,10 +14,6 @@
     "optional": {
       "fr": "Optionnel",
       "en": "Optional"
-    },
-    "manual": {
-      "fr": "À régler toi-même",
-      "en": "Set it yourself"
     }
   },
   "items": [
@@ -37,9 +33,9 @@
       "recommended": true,
       "reboot": false,
       "default": true,
-      "detect": "$v=(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -ErrorAction SilentlyContinue).AutoGameModeEnabled; if($null -eq $v){$v=1}; @{state=($v -eq 1)} | ConvertTo-Json -Compress",
-      "apply": "New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Type DWord -Value 1",
-      "undo": "New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Type DWord -Value 0"
+      "detect": "$v=(Get-RegVal 'HKCU:\\Software\\Microsoft\\GameBar' 'AutoGameModeEnabled').v; if($null -eq $v){$v=1}; @{state=($v -eq 1)} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @('HKCU:\\Software\\Microsoft\\GameBar','AutoGameModeEnabled',1,'DWord')",
+      "undo": "Restore-Regs @('HKCU:\\Software\\Microsoft\\GameBar','AutoGameModeEnabled',0,'DWord')"
     },
     {
       "id": "game-bar",
@@ -48,8 +44,8 @@
         "en": "Xbox Game Bar off"
       },
       "desc": {
-        "fr": "Plus de surcouche qui ralentit",
-        "en": "No more slowing overlay"
+        "fr": "Plus de surcouche qui ralentit, et le bouton de la manette n'ouvre plus la Game Bar",
+        "en": "No more slowing overlay, and the controller button no longer opens the Game Bar"
       },
       "kind": "toggle",
       "group": "auto",
@@ -57,9 +53,9 @@
       "recommended": true,
       "reboot": false,
       "default": true,
-      "detect": "$a=(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name AppCaptureEnabled -ErrorAction SilentlyContinue).AppCaptureEnabled; $n=(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name UseNexusForGameBarEnabled -ErrorAction SilentlyContinue).UseNexusForGameBarEnabled; @{state=(($a -eq 0) -and ($n -eq 0))} | ConvertTo-Json -Compress",
-      "apply": "New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name 'AppCaptureEnabled' -Type DWord -Value 0; New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'UseNexusForGameBarEnabled' -Type DWord -Value 0",
-      "undo": "New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name 'AppCaptureEnabled' -Type DWord -Value 1; New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'UseNexusForGameBarEnabled' -Type DWord -Value 1"
+      "detect": "$a=(Get-RegVal 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' 'AppCaptureEnabled').v; $n=(Get-RegVal 'HKCU:\\Software\\Microsoft\\GameBar' 'UseNexusForGameBarEnabled').v; @{state=(($a -eq 0) -and ($n -eq 0))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR','AppCaptureEnabled',0,'DWord'),@('HKCU:\\Software\\Microsoft\\GameBar','UseNexusForGameBarEnabled',0,'DWord'))",
+      "undo": "Restore-Regs @(@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR','AppCaptureEnabled',1,'DWord'),@('HKCU:\\Software\\Microsoft\\GameBar','UseNexusForGameBarEnabled',1,'DWord'))"
     },
     {
       "id": "windowed-opt",
@@ -68,7 +64,7 @@
         "en": "Optimized windowed display"
       },
       "desc": {
-        "fr": "Meilleure fluidité hors plein écran",
+        "fr": "Meilleure fluidité hors plein écran exclusif",
         "en": "Smoother outside exclusive fullscreen"
       },
       "kind": "toggle",
@@ -76,7 +72,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(([string](Get-RegVal $DxKey 'DirectXUserGlobalSettings').v) -match 'SwapEffectUpgradeEnable=1')} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @($DxKey,'DirectXUserGlobalSettings',(Get-DxSettings 'SwapEffectUpgradeEnable' 1),'String')",
+      "undo": "Restore-Regs @($DxKey,'DirectXUserGlobalSettings',(Get-DxSettings 'SwapEffectUpgradeEnable' $null),'String')"
     },
     {
       "id": "power-plan-high",
@@ -85,15 +84,18 @@
         "en": "High performance power plan"
       },
       "desc": {
-        "fr": "Le PC ne bride plus le processeur",
-        "en": "The PC stops throttling the CPU"
+        "fr": "Le PC ne bride plus le processeur. Annuler remet le plan d'avant",
+        "en": "The PC stops throttling the CPU. Undo puts the previous plan back"
       },
       "kind": "toggle",
       "group": "auto",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "@{state=(Test-PlanActive $PlanHigh)} | ConvertTo-Json -Compress",
+      "apply": "Write-PlanPrev; Use-Plan $PlanHigh",
+      "undo": "Restore-Plan"
     },
     {
       "id": "usb-suspend",
@@ -102,15 +104,18 @@
         "en": "USB selective suspend off"
       },
       "desc": {
-        "fr": "Souris et manette ne se coupent plus",
-        "en": "Mouse and controller never power down"
+        "fr": "Souris et manette ne se coupent plus (plan actif, secteur et batterie)",
+        "en": "Mouse and controller never power down (active plan, plugged in and on battery)"
       },
       "kind": "toggle",
       "group": "auto",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "$i=Get-PowerIdx (Get-ActivePlan) $UsbSub $UsbSet; if(!$i){'{\"hidden\":true}'}else{@{state=(($i.ac -eq 0) -and ($i.dc -eq 0))} | ConvertTo-Json -Compress}",
+      "apply": "$p=Get-ActivePlan; $i=Get-PowerIdx $p $UsbSub $UsbSet; Set-PowerIdx $p $UsbSub $UsbSet 0 0; @{prev=@{guid=$p;ac=$i.ac;dc=$i.dc}} | ConvertTo-Json -Compress -Depth 3",
+      "undo": "$p=Get-ActivePlan; $a=1; $d=1; if($Prev -and \"$($Prev.prev.guid)\" -match $GuidRe -and (Test-Plan $Prev.prev.guid)){ $p=$Prev.prev.guid; $a=[int]$Prev.prev.ac; $d=[int]$Prev.prev.dc }; Set-PowerIdx $p $UsbSub $UsbSet $a $d"
     },
     {
       "id": "hags",
@@ -127,24 +132,30 @@
       "risk": "check",
       "recommended": false,
       "reboot": true,
-      "default": false
+      "default": false,
+      "detect": "@{state=((Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers' 'HwSchMode').v -eq 2)} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers','HwSchMode',2,'DWord')",
+      "undo": "Restore-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers','HwSchMode',1,'DWord')"
     },
     {
       "id": "per-app-gpu",
       "title": {
-        "fr": "Applis lourdes sur la carte graphique puissante",
-        "en": "Heavy apps on the fast GPU"
+        "fr": "Jeux sur la carte graphique puissante",
+        "en": "Games on the fast GPU"
       },
       "desc": {
-        "fr": "PC portables à double carte : préférence « Haute performance »",
-        "en": "Dual-GPU laptops: \"High performance\" preference"
+        "fr": "PC à deux cartes graphiques : préférence « Haute performance » pour les jeux Steam et Epic trouvés",
+        "en": "Two-GPU PCs: \"High performance\" preference for the Steam and Epic games found"
       },
       "kind": "toggle",
       "group": "auto",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "$g=@(Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI\\*' }); $e=@(Get-GameExes); if($g.Count -lt 2 -or -not $e){'{\"hidden\":true}'}else{ $on=@($e | Where-Object { (Get-RegVal $DxKey $_).v -eq 'GpuPreference=2;' }); @{state=($on.Count -eq $e.Count); note=(\"$($on.Count)/$($e.Count) : \" + (($e | Select-Object -First 5 | ForEach-Object { Split-Path $_ -Leaf }) -join ', '))} | ConvertTo-Json -Compress }",
+      "apply": "Set-Regs @(Get-GameExes | ForEach-Object { , @($DxKey, $_, 'GpuPreference=2;', 'String') })",
+      "undo": "Restore-Regs @(Get-GameExes | ForEach-Object { , @($DxKey, $_, $null, 'String') }) $DxKey"
     },
     {
       "id": "a11y-shortcuts",
@@ -153,15 +164,18 @@
         "en": "Accessibility popups off"
       },
       "desc": {
-        "fr": "Plus de fenêtre après 5 appuis sur Maj",
-        "en": "No window after pressing Shift 5 times"
+        "fr": "Plus de fenêtre après 5 appuis sur Maj (marche après une reconnexion)",
+        "en": "No window after pressing Shift 5 times (works after signing in again)"
       },
       "kind": "toggle",
       "group": "auto",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "$off=$true; foreach($e in @(Get-A11yRegs $true)){ if((Get-RegVal $e[0] 'Flags').v -ne $e[2]){$off=$false} }; @{state=$off} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs (Get-A11yRegs $true)",
+      "undo": "Restore-Regs (Get-A11yRegs $false)"
     },
     {
       "id": "browser-updaters",
@@ -170,253 +184,78 @@
         "en": "Browser updaters manual"
       },
       "desc": {
-        "fr": "Moins de tâches en fond, tu mets à jour toi-même",
-        "en": "Fewer background tasks, you update yourself"
+        "fr": "Chrome, Edge, Brave : moins de tâches en fond, tu mets à jour toi-même",
+        "en": "Chrome, Edge, Brave: fewer background tasks, you update yourself"
       },
       "kind": "toggle",
       "group": "auto",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "$s=@(Get-Svcs $UpdaterSvcs); if(!$s){'{\"hidden\":true}'}else{@{state=(-not @($s | Where-Object { $_.mode -like '*auto' })); note=(($s | ForEach-Object { \"$($_.name):$($_.mode)\" }) -join ' · ')} | ConvertTo-Json -Compress}",
+      "apply": "$cur=@(Get-Svcs $UpdaterSvcs | Where-Object { $_.mode -like '*auto' }); foreach($s in $cur){ Set-SvcMode $s.name 'demand' }; @{prev=$cur} | ConvertTo-Json -Compress -Depth 3",
+      "undo": "$ok='auto','delayed-auto','demand','disabled'; $list=if($Prev){@($Prev.prev)}else{@(Get-Svcs $UpdaterSvcs | ForEach-Object { @{name=$_.name;mode='auto'} })}; foreach($s in $list){ if(($UpdaterSvcs -contains $s.name) -and ($ok -contains $s.mode)){ Set-SvcMode $s.name $s.mode } }"
     },
     {
-      "id": "unused-audio-outputs",
+      "id": "refresh-rate",
       "title": {
-        "fr": "Sorties audio inutilisées coupées",
-        "en": "Unused audio outputs off"
+        "fr": "Écran à sa fréquence maximale",
+        "en": "Monitor at max refresh rate"
       },
       "desc": {
-        "fr": "Moins de pilotes actifs",
-        "en": "Fewer active drivers"
+        "fr": "Chaque écran passe à sa fréquence la plus haute, à la résolution actuelle",
+        "en": "Each display goes to its highest rate at the current resolution"
       },
       "kind": "toggle",
       "group": "auto",
-      "risk": "check",
-      "recommended": false,
+      "risk": "safe",
+      "recommended": true,
       "reboot": false,
-      "default": false
+      "default": true,
+      "detect": "$d=@(Get-Displays); if(!$d){'{\"hidden\":true}'}else{@{state=(-not @($d | Where-Object { $_.cur -lt $_.max })); note=(($d | ForEach-Object { \"$($_.dev.TrimStart('\\','.')) $($_.cur)/$($_.max) Hz\" }) -join ' · ')} | ConvertTo-Json -Compress}",
+      "apply": "$d=@(Get-Displays | Where-Object { $_.cur -lt $_.max }); foreach($x in $d){ Set-DisplayRate $x.dev $x.max }; @{prev=@($d | ForEach-Object { @{dev=$_.dev;hz=$_.cur} })} | ConvertTo-Json -Compress -Depth 3",
+      "undo": "if(-not $Prev){ [Console]::Error.WriteLine('no previous rate saved'); exit 1 }; $known=@(Get-Displays | ForEach-Object { $_.dev }); foreach($e in @($Prev.prev)){ if(($known -contains $e.dev) -and ([int]$e.hz -gt 1)){ Set-DisplayRate $e.dev $e.hz } }"
     },
     {
-      "id": "nvidia-max-perf",
+      "id": "power-plan-ultimate",
       "title": {
-        "fr": "NVIDIA : performances maximales",
-        "en": "NVIDIA: max performance"
+        "fr": "Plan « Performances ultimes »",
+        "en": "Ultimate Performance plan"
       },
       "desc": {
-        "fr": "La carte graphique reste à fond (chauffe plus)",
-        "en": "The GPU stays at full speed (runs hotter)"
+        "fr": "Option : pas de gain de FPS prouvé, vide la batterie des portables. Annuler remet le plan d'avant",
+        "en": "Optional: no proven FPS gain, drains laptop batteries. Undo puts the previous plan back"
       },
       "kind": "toggle",
-      "group": "auto",
+      "group": "optional",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
-    },
-    {
-      "id": "nvidia-texture-filtering",
-      "title": {
-        "fr": "NVIDIA : filtrage des textures rapide",
-        "en": "NVIDIA: texture filtering"
-      },
-      "desc": {
-        "fr": "Qualité « haute performance »",
-        "en": "\"High performance\" quality"
-      },
-      "kind": "toggle",
-      "group": "auto",
-      "risk": "check",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "nvidia-dwm-overrides",
-      "title": {
-        "fr": "NVIDIA : réglages explorer.exe / dwm.exe",
-        "en": "NVIDIA: explorer.exe / dwm.exe overrides"
-      },
-      "desc": {
-        "fr": "Réappliqués après chaque mise à jour du pilote",
-        "en": "Re-applied after every driver update"
-      },
-      "kind": "toggle",
-      "group": "auto",
-      "risk": "check",
-      "recommended": false,
-      "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "@{state=(Test-PlanActive $PlanUltimate)} | ConvertTo-Json -Compress",
+      "apply": "Write-PlanPrev; Use-Plan $PlanUltimate",
+      "undo": "Restore-Plan"
     },
     {
       "id": "timer-resolution",
       "title": {
-        "fr": "Timer resolution 0,52 ms",
-        "en": "Timer resolution 0.52 ms"
+        "fr": "Horloge fine (timer resolution)",
+        "en": "Fine timer resolution"
       },
       "desc": {
-        "fr": "Option : mesure avant et après. Consomme plus de batterie, chauffe plus",
-        "en": "Optional: measured before and after. Costs battery and heat"
+        "fr": "Option : les jeux peuvent demander une horloge à 0,5 ms (Windows 11). La valeur actuelle est affichée. Chauffe plus, batterie plus courte",
+        "en": "Optional: games may ask for a 0.5 ms clock (Windows 11). The current value is shown. Runs hotter, shorter battery"
       },
       "kind": "toggle",
       "group": "optional",
       "risk": "check",
       "recommended": false,
       "reboot": true,
-      "default": false
-    },
-    {
-      "id": "check-reflex",
-      "title": {
-        "fr": "NVIDIA Reflex sur On",
-        "en": "NVIDIA Reflex On"
-      },
-      "desc": {
-        "fr": "Dans les options de chaque jeu",
-        "en": "In each game's options"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "check-low-latency",
-      "title": {
-        "fr": "Low Latency Ultra seulement sans Reflex",
-        "en": "Low Latency Ultra only without Reflex"
-      },
-      "desc": {
-        "fr": "Les deux ensemble ne servent à rien",
-        "en": "Using both brings nothing"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "check-vsync",
-      "title": {
-        "fr": "V-Sync coupé sans G-Sync",
-        "en": "V-Sync off without G-Sync"
-      },
-      "desc": {
-        "fr": "Moins de latence, quelques déchirures",
-        "en": "Less lag, some tearing"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "check-refresh",
-      "title": {
-        "fr": "Écran à sa fréquence maximale",
-        "en": "Monitor at max refresh rate"
-      },
-      "desc": {
-        "fr": "Réglages d'affichage de Windows",
-        "en": "Windows display settings"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "check-mouse-1000",
-      "title": {
-        "fr": "Souris à 1000 Hz",
-        "en": "Mouse at 1000 Hz"
-      },
-      "desc": {
-        "fr": "Dans le logiciel de la souris",
-        "en": "In the mouse software"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "check-exclusive-fullscreen",
-      "title": {
-        "fr": "Plein écran exclusif",
-        "en": "Exclusive fullscreen"
-      },
-      "desc": {
-        "fr": "Quand le jeu le propose",
-        "en": "When the game offers it"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "check-overlays",
-      "title": {
-        "fr": "Surcouches coupées (Steam, Discord)",
-        "en": "Overlays off (Steam, Discord)"
-      },
-      "desc": {
-        "fr": "Dans les réglages de chaque appli",
-        "en": "In each app's settings"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "check-steam-webviews",
-      "title": {
-        "fr": "Steam : vues web GPU coupées",
-        "en": "Steam: GPU web views off"
-      },
-      "desc": {
-        "fr": "Réglage « accélération GPU des vues web »",
-        "en": "\"GPU accelerated web views\" setting"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "check-mux",
-      "title": {
-        "fr": "MUX / dGPU direct",
-        "en": "MUX / direct dGPU"
-      },
-      "desc": {
-        "fr": "PC portables : mode GPU dans le BIOS ou le logiciel du constructeur",
-        "en": "Laptops: GPU mode in BIOS or vendor software"
-      },
-      "kind": "info",
-      "group": "manual",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Use-Cm; $t=[Hw]::Timer(); @{state=((Get-RegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel' 'GlobalTimerResolutionRequests').v -eq 1); note=('{0:0.###} ms' -f ($t[2]/10000))} | ConvertTo-Json -Compress",
+      "apply": "Set-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel','GlobalTimerResolutionRequests',1,'DWord')",
+      "undo": "Restore-Regs @('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel','GlobalTimerResolutionRequests',$null,'DWord')"
     }
   ]
 }

@@ -11,7 +11,13 @@ fn main() {
         .collect();
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("catalog_files.rs");
     std::fs::write(out, format!("[{list}]")).unwrap();
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+    // Release exe always runs elevated (HKLM, services, powercfg). Debug stays a normal user so `npm run dev` and tests start without UAC.
+    let mut windows = tauri_build::WindowsAttributes::new();
+    if std::env::var("PROFILE").is_ok_and(|p| p == "release") {
+        windows = windows.app_manifest(include_str!("admin-manifest.xml"));
+    }
+    println!("cargo:rerun-if-changed=admin-manifest.xml");
+    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows).app_manifest(
         tauri_build::AppManifest::new().commands(&["run_item", "read_catalog", "journal_append", "open_url", "reveal", "reboot"]),
     )).unwrap()
 }

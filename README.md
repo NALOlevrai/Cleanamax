@@ -36,9 +36,9 @@ npm run preview   # browser preview at http://localhost:5173 (fake data, changes
 - `catalog/<module>.json`: modules and their items. The only place to add or edit features.
 - `ui/`: frontend (`app.js` builds the screens, `i18n/` holds the app strings, `fake-backend.js` is the browser-preview fake).
 - `src-tauri/src/main.rs`: six commands (run a catalog item by id, read catalog, write journal, open an allow-listed link, reveal a path in Explorer, reboot). `prelude.ps1` (PowerShell helpers: `Remove-ToBin`, `Write-Stats`, project finders...) and `cm.cs` (fast folder walker, Recycle Bin call) are embedded too and prepended to every script. No feature logic.
-- `tools/`: `validate-catalog.mjs`, `new-item.mjs`, `preview.mjs`, `run-item.mjs <id> [detect|apply]` (runs one item the way the app does, prints the time; `apply` is real).
+- `tools/`: `validate-catalog.mjs`, `test-restore.mjs` (checks undo ignores foreign journal keys), `new-item.mjs`, `preview.mjs`, `run-item.mjs <id> [detect|apply|undo] [--dry]` (runs one item the way the app does, prints the time; `apply`/`undo` are real, `--dry` only prints what would change).
 
-Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, itemId, undo}` (`undo` = the action that reverts it, run later by id).
+Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, itemId, undo, prev?}` (`undo` = the action that reverts it, run later by id). An `apply` may print `{"prev": ...}` (what it replaced); Rust stores it in the journal and hands it back to the item's `undo` as `$Prev`, so undo restores the previous value, not a default. Without a journal entry, `undo` falls back to a fixed "off" value. The journal is a user-writable file and the exe runs as admin, so `undo` scripts only accept `$Prev` entries for keys, services, plans and displays they own (`Restore-Regs`, `Restore-Plan`...).
 
 ## How to add a feature
 
@@ -55,6 +55,8 @@ Optional `bin: true` when apply sends to the Recycle Bin. Fields: `id` (unique, 
 | `action` | "Run" button | `apply` (or `url` to open an https link) |
 | `list` | rows "path · size" + "Ouvrir" button | `detect` returns `{"rows":[{"path","bytes"}]}`, read-only (no `apply`) |
 | `info` | plain text | nothing |
+
+A `toggle` detect may also return `"note":"..."` (grey line under the row, e.g. current refresh rate) or `{"hidden":true}` (not relevant on this PC: no such GPU, service or setting, the row disappears). `prelude.ps1` has the helpers for settings (`Set-Regs` / `Restore-Regs`, power plans, services, displays); every write goes through `Invoke-Change`, which only prints `[dry] ...` when `CM_DRYRUN=1` (`run-item.mjs --dry`).
 
 A `clean` detect may also return `"paths":[...]` (folders listed under the row) and `"skipped":[...]` (apps left alone because they run). Helpers from `prelude.ps1` do the usual work: `Write-Stats (Get-DevCaches)` for detect, `Remove-AllToBin (Get-DevCaches)` for apply.
 
@@ -86,7 +88,7 @@ New module: add `catalog/<id>.json` (`id` = file name, `icon` = inner SVG markup
 ## Notes
 
 - Nothing runs at startup. Detect scripts run only on "Analyser".
-- TODO: admin elevation (see the comment in `main.rs`). Items needing admin rights will fail until then.
+- Admin: the release exe has a `requireAdministrator` manifest (`src-tauri/admin-manifest.xml`, applied in `build.rs` for release only), so Windows asks UAC at launch and HKLM / services / powercfg items work. `npm run dev` (debug) stays unelevated: those items fail there unless the terminal is run as administrator. Elevation assumes the signed-in user is the admin (same HKCU).
 - Not built yet: journal screen, "freed since the start" counter, settings export/import, restore point before cleaning.
 
 ## License
