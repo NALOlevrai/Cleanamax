@@ -1,6 +1,6 @@
 {
   "id": "connection",
-  "icon": "<path d=\"M3 9a14 14 0 0 1 18 0M6 12.5a9 9 0 0 1 12 0M9 16a4.5 4.5 0 0 1 6 0\"/><circle cx=\"12\" cy=\"19\" r=\"1\"/>",
+  "icon": "<path d=\"M3 10a13 13 0 0 1 18 0M6 13.5a8.5 8.5 0 0 1 12 0M9 17a4.3 4.3 0 0 1 6 0\"/><circle cx=\"12\" cy=\"20\" r=\".8\"/>",
   "order": 5,
   "title": {
     "fr": "Connexion",

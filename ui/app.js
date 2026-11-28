@@ -253,7 +253,7 @@ const svg = (inner) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="no
 // Fixed drives, from any detect result that returns {drives:[{letter,label,free,total,type}]}.
 const drives = () => Object.values(st.res).find((r) => r.drives)?.drives ?? [];
 const driveLine = (d) => `${d.letter} ${d.label || ''} · ${fmt(d.free)} / ${fmt(d.total)}${d.type ? ` · ${d.type}` : ''}`;
-const diskWidget = () => drives().map((d) => `<div class="disk"><div><span>${esc(d.letter)} ${esc(d.label || '')}${d.type ? ` · ${d.type}` : ''}</span><span>${fmt(d.free)}</span></div><div class="meter"><i style="width:${d.total ? Math.round(100 - (d.free / d.total) * 100) : 0}%"></i></div></div>`).join('');
+const diskWidget = () => (drives().length ? `<div class="disks">${drives().map((d) => `<div class="disk"><div><span>${esc(d.letter)} ${esc(d.label || '')}${d.type ? ` · ${d.type}` : ''}</span><span>${fmt(d.free)}</span></div><div class="meter"><i style="width:${d.total ? Math.round(100 - (d.free / d.total) * 100) : 0}%"></i></div></div>`).join('')}</div>` : '');
 
 function value(i) {
   if (st.slow.has(i.id)) return `<span class="val">${t('analysingRow')}</span>`;

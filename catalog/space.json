@@ -1,6 +1,6 @@
 {
   "id": "space",
-  "icon": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M12 4v8h8\"/>",
+  "icon": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 3v9h9\"/>",
   "order": 2,
   "title": {
     "fr": "Espace disque",

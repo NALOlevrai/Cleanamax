@@ -1,6 +1,6 @@
 {
   "id": "performance",
-  "icon": "<path d=\"M4 16a8 8 0 1 1 16 0\"/><path d=\"M12 16l4-5\"/>",
+  "icon": "<path d=\"M5.6 19.2a9 9 0 1 1 12.8 0\"/><path d=\"M12 12.8l4-4.5\"/>",
   "order": 4,
   "title": {
     "fr": "Fluidité & latence",
