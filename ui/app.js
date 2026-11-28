@@ -22,7 +22,8 @@ const st = {
   rows: {},     // pick-list item id -> per-row checked / switched on
   scanned: {},  // module id -> true after "Analyser"
   busy: false, reboot: false,
-  progress: null, // {title, start, done, total, key} of the item being analysed / applied
+  progress: null, // {title, start, done, total, key, detail} of the item being analysed / applied
+  journal: [],  // entries of the Journal screen
 };
 
 // An item is "soon" (disabled) until it has the scripts its kind needs.
@@ -47,10 +48,17 @@ async function detect(i) {
   if (i.pick) st.rows[i.id] = (st.res[i.id].rows ?? []).map((r) => (i.pick === 'switch' ? !!r.state : !!r.checked));
 }
 
-async function scan() {
-  const mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]];
+// Once a second: elapsed seconds, and what a long apply (video compression...) says it is doing. The scripts run in Rust, the UI stays free.
+async function tickBar() {
+  if (st.progress?.key === 'applying') {
+    try { const raw = await backend.progress(); st.progress.detail = raw ? JSON.parse(raw) : null; } catch { /* no detail */ }
+  }
+  renderBar();
+}
+
+async function scan(mods = st.cur === 'home' ? st.mods : [st.byId[st.cur]]) {
   st.busy = true; render();
-  const tick = setInterval(renderBar, 1000); // elapsed seconds; the scripts run in Rust, the UI stays free
+  const tick = setInterval(tickBar, 1000);
   const total = mods.reduce((n, m) => n + m.items.filter((i) => i.detect && !soon(i)).length, 0);
   let done = 0;
   for (const m of mods) {
@@ -88,27 +96,39 @@ function pending() {
   return out;
 }
 
-async function execute(list) {
+async function execute(list, restorePoint = false) {
   st.busy = true; render();
   const done = [], sums = []; // sums: {moved, failed:[{path,reason}]} reported by clean scripts
-  const tick = setInterval(renderBar, 1000);
+  const tick = setInterval(tickBar, 1000);
+  let rpNote = '';
+  if (restorePoint) { // Windows allows one per 24 h: the script says when it skipped
+    const rp = st.items['restore-point'];
+    st.progress = { title: L(rp.title), start: Date.now(), done: 0, total: list.length, key: 'applying' }; renderBar();
+    const r = await backend.run(rp, 'apply').catch((e) => ({ code: -1, stderr: String(e) }));
+    try { rpNote = r.code === 0 ? JSON.parse(r.stdout).note ?? '' : t('restorePointFailed'); } catch { rpNote = ''; }
+  }
   for (const { i, field, rows } of list) {
     st.progress = { title: L(i.title), start: Date.now(), done: done.length, total: list.length, key: 'applying' }; renderBar();
     const r = await backend.run(i, field, rows).catch((e) => ({ code: -1, stderr: String(e) }));
     if (r.code !== 0) { toast(/scan first/.test(r.stderr ?? '') ? t('scanItemFirst', { name: L(i.title) }) : t('failed', { name: L(i.title) })); break; }
+    let o = {};
     try {
-      const o = JSON.parse(r.stdout);
+      o = JSON.parse(r.stdout);
       if (o.moved !== undefined) sums.push({ i, ...o, failed: o.failed ?? [] });
       if (o.note) st.res[i.id] = { ...st.res[i.id], note: o.note }; // actions (speed test, sfc...) show their result under the row
     } catch { /* toggles print nothing */ }
-    // Journal entry: how to revert this change later.
-    await backend.journal(i.id, i[opposite(field)] ? opposite(field) : null);
+    // Journal entry: how to revert this change later, and what the Journal screen shows.
+    await backend.journal(i.id, i[opposite(field)] ? opposite(field) : null, rows?.length ?? o.moved ?? null, o.bytes > 0 ? Math.round(o.bytes) : null, field);
     done.push({ i, field });
     if (i.reboot) st.reboot = true;
   }
   clearInterval(tick); st.progress = null;
-  for (const { i } of done) if (i.detect) await detect(i);
+  for (const { i } of done) {
+    if (i.detect) await detect(i);
+    if (i.then) await detect(st.items[i.then]); // e.g. the uninstaller: its leftovers appear as a new list
+  }
   st.busy = false; render();
+  const rpHtml = rpNote ? `<div>${esc(rpNote)}</div>` : '';
   if (done.length) {
     // A pick row switched back on is undone by switching it off again, not by the toast (the row numbers move after a new analysis).
     const undoable = done.filter(({ i, field }) => i[opposite(field)] && !(i.pick && field === 'undo'));
@@ -116,19 +136,21 @@ async function execute(list) {
       const failed = sums.flatMap((s) => s.failed);
       const key = sums.every((s) => s.i.bin) ? 'movedBin' : 'cleaned';
       const rows = failed.map((f) => `<div>${esc(f.path)} <em>${esc(f.reason ?? '')}</em></div>`).join('');
-      toast(t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0) }), undoable.length ? () => undo(undoable) : null,
-        failed.length ? `<details class="paths"><summary>${t('showFailed')}</summary>${rows}</details>` : '');
-    } else toast(t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null);
+      const freed = sums.reduce((n, s) => n + (s.bytes ?? 0), 0);
+      toast(t(key, { n: sums.reduce((n, s) => n + s.moved, 0), f: sums.reduce((n, s) => n + (s.ignored ?? s.failed.length), 0) }) + (freed > 0 ? ` · ${t('freedNow', { size: fmt(freed) })}` : ''), undoable.length ? () => undo(undoable) : null,
+        (failed.length ? `<details class="paths"><summary>${t('showFailed')}</summary>${rows}</details>` : '') + rpHtml);
+    } else toast(t('applied', { n: done.length }), undoable.length ? () => undo(undoable) : null, rpHtml);
   }
 }
 
 async function undo(done) {
   st.busy = true; render();
-  const tick = setInterval(renderBar, 1000);
+  const tick = setInterval(tickBar, 1000);
   let n = 0;
   for (const { i, field } of [...done].reverse()) {
     st.progress = { title: L(i.title), start: Date.now(), done: n++, total: done.length, key: 'applying' }; renderBar();
-    await backend.run(i, opposite(field)).catch(() => {});
+    const r = await backend.run(i, opposite(field)).catch(() => ({ code: -1 }));
+    if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo'); // the Journal screen then stops offering this undo
     if (i.detect) await detect(i);
   }
   clearInterval(tick); st.progress = null;
@@ -144,14 +166,16 @@ function confirmDialog(list) {
   const own = lost.filter(({ i }) => i.irreversible); // items that say it in their own words (e.g. "reinstallable from the Store")
   const rowsOf = ({ i, rows }) => (rows ? `<ul>${rows.map((n) => `<li>${esc(st.res[i.id].rows[n].label)}</li>`).join('')}</ul>` : '');
   d.innerHTML = `<form method="dialog"><h2>${t('confirmTitle')}</h2>
-    <ul>${list.map((e) => `<li>${esc(L(e.i.title))}${rowsOf(e)}</li>`).join('')}</ul>
+    <ul>${list.map((e) => `<li>${esc(L(e.i.title))}${e.tag ? ` · ${esc(e.tag)}` : ''}${rowsOf(e)}</li>`).join('')}</ul>
     ${list.some(({ i }) => i.reboot) ? `<p class="note">${t('confirmRebootNote')}</p>` : ''}
     ${list.some(({ i }) => i.bin) ? `<p class="note">${t('confirmBin')}</p>` : ''}
     ${lost.length > own.length ? `<p class="note">${esc(t('confirmIrreversible', { names: names(lost.filter(({ i }) => !i.irreversible)) }))}</p>` : ''}
     ${own.map((e) => `<p class="note">${esc(L(e.i.irreversible).replace('{names}', names([e])))}</p>`).join('')}
+    <label class="check"><input type="checkbox" id="rp"> ${t('restorePoint')}</label><p class="note">${t('restorePointNote')}</p>
     <div class="btns"><button class="btn" value="cancel">${t('cancel')}</button><button class="btn primary" value="ok" autofocus>${t('confirmOk')}</button></div></form>`;
   d.returnValue = ''; // Esc keeps the previous value, which would read as "ok"
-  return new Promise((res) => { d.onclose = () => res(d.returnValue === 'ok'); d.showModal(); });
+  // false = cancelled, 'ok' = apply, 'rp' = apply after a restore point
+  return new Promise((res) => { d.onclose = () => res(d.returnValue === 'ok' ? (d.querySelector('#rp').checked ? 'rp' : 'ok') : false); d.showModal(); });
 }
 
 let toastTimer;
@@ -225,7 +249,7 @@ function groups(m) {
   const order = Object.keys(m.groups ?? {});
   for (const i of m.items) if (!order.includes(i.group)) order.push(i.group);
   return order.map((g) => {
-    const items = m.items.filter((i) => i.group === g && !st.res[i.id]?.hidden); // a detect can say {hidden:true}: not relevant on this PC
+    const items = m.items.filter((i) => i.group === g && !i.internal && !st.res[i.id]?.hidden); // a detect can say {hidden:true}: not relevant on this PC
     return items.length ? `<section><div class="group-head">${esc(L(m.groups?.[g]) || g)}</div><div class="panel">${items.map(row).join('')}</div></section>` : '';
   }).join('');
 }
@@ -243,13 +267,86 @@ function homeModules() {
   return `<section><div class="panel">${rows.join('')}</div></section>`;
 }
 
+// Sidebar footer: the Journal screen and the settings profile.
+const footer = () => `<div class="foot"><button class="nav small${st.cur === 'journal' ? ' on' : ''}" data-nav="journal">${t('journal')}</button><button class="nav small" data-act="export">${t('exportProfile')}</button><button class="nav small" data-act="import">${t('importProfile')}</button></div>`;
+
+// Journal: newest first. "Annuler" only on the newest entry of an item that can be reverted (an older one would restore stale values).
+function journalRows() {
+  const newest = {};
+  st.journal.forEach((e, n) => { newest[e.itemId] = n; });
+  const rows = st.journal.map((e, n) => {
+    const i = st.items[e.itemId];
+    const can = e.undo && e.action !== 'undo' && newest[e.itemId] === n && i?.[e.undo];
+    const when = new Date(e.time * 1000).toLocaleString(lang);
+    const parts = [when, e.rows != null ? t('journalRows', { n: e.rows }) : '', e.bytes ? t('freedNow', { size: fmt(e.bytes) }) : ''].filter(Boolean).join(' · ');
+    const badge = e.action === 'undo' ? `<span class="badge">${t('journalUndone')}</span>` : '';
+    return `<div class="row"><div class="txt"><div class="title">${esc(i ? L(i.title) : e.itemId)}${badge}</div><div class="desc">${esc(parts)}</div></div>${can ? `<button class="btn" data-undo="${n}">${t('undo')}</button>` : `<span class="val">${t('journalNoUndo')}</span>`}</div>`;
+  });
+  return rows.length ? `<section><div class="panel">${rows.reverse().join('')}</div></section>` : `<p class="desc">${t('journalEmpty')}</p>`;
+}
+
+async function undoEntry(n) {
+  const e = st.journal[n], i = st.items[e?.itemId];
+  if (!i?.[e.undo] || st.busy) return;
+  st.busy = true; render();
+  const r = await backend.run(i, e.undo).catch(() => ({ code: -1 }));
+  if (r.code === 0) await backend.journal(i.id, null, null, null, 'undo');
+  st.journal = await backend.journalRead().catch(() => st.journal);
+  if (r.code === 0 && st.res[i.id] && i.detect) await detect(i); // keep the shown state true
+  st.busy = false; render();
+  toast(r.code === 0 ? t('undone') : t('failed', { name: L(i.title) }));
+}
+
+// Settings profile: the on/off state of every switch, as JSON. Import only knows the ids of this catalog and goes through the normal confirm dialog.
+const profileToggles = () => st.mods.flatMap((m) => m.items).filter((i) => i.kind === 'toggle' && !soon(i) && !i.internal);
+
+async function readToggles() { // detect only the switches not read yet (not a whole scan)
+  const todo = profileToggles().filter((i) => !st.res[i.id]);
+  if (!todo.length) return;
+  st.busy = true; render();
+  const tick = setInterval(tickBar, 1000);
+  let n = 0;
+  for (const i of todo) { st.progress = { title: L(i.title), start: Date.now(), done: n++, total: todo.length, key: 'scanning' }; renderBar(); await detect(i); }
+  clearInterval(tick); st.progress = null; st.busy = false; render();
+}
+
+async function exportProfile() {
+  await readToggles();
+  const toggles = Object.fromEntries(profileToggles().filter((i) => st.res[i.id]?.state !== undefined).map((i) => [i.id, !!st.res[i.id].state]));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'cleanamax', version: 1, toggles }, null, 2)], { type: 'application/json' }));
+  a.download = 'cleanamax-profile.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(t('profileExported', { n: Object.keys(toggles).length }));
+}
+
+function importProfile() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    let prof;
+    try { prof = JSON.parse(await inp.files[0].text()); } catch { /* not JSON */ }
+    if (prof?.app !== 'cleanamax' || typeof prof.toggles !== 'object' || !prof.toggles) return toast(t('profileBad'));
+    await readToggles();
+    const ok = (id, v) => typeof v === 'boolean' && st.items[id]?.kind === 'toggle' && !soon(st.items[id]) && !st.items[id].internal && st.res[id]?.state !== undefined;
+    const known = Object.entries(prof.toggles).filter(([id, v]) => ok(id, v));
+    const list = known.filter(([id, v]) => st.res[id].state !== v).map(([id, v]) => ({ i: st.items[id], field: v ? 'apply' : 'undo', tag: t(v ? 'turnOn' : 'turnOff') }));
+    if (!list.length) return toast(t('profileSame', { n: Object.keys(prof.toggles).length - known.length }));
+    const ans = await confirmDialog(list);
+    if (ans) execute(list, ans === 'rp');
+  };
+  inp.click();
+}
+
 function render() {
   const m = st.byId[st.cur];
   const list = $('list').scrollTop;
-  $('side').innerHTML = st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('') + diskWidget();
-  $('head').innerHTML = `<h1>${esc(L(m.title))}</h1>${st.cur === 'home' ? `<p>${t('homeSub')}</p>` : ''}${backend.preview ? `<p>${t('preview')}</p>` : ''}`;
-  $('list').innerHTML = groups(m) + (st.cur === 'home' ? homeModules() : '');
+  $('side').innerHTML = st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('') + diskWidget() + footer();
+  $('head').innerHTML = `<h1>${esc(m ? L(m.title) : t('journal'))}</h1>${st.cur === 'home' ? `<p>${t('homeSub')}</p>` : ''}${backend.preview ? `<p>${t('preview')}</p>` : ''}`;
+  $('list').innerHTML = m ? groups(m) + (st.cur === 'home' ? homeModules() : '') : journalRows();
   $('list').scrollTop = list;
+  $('bar').hidden = st.cur === 'journal'; // nothing to analyse or apply there
   $('banner').hidden = !st.reboot;
   $('banner').innerHTML = `<span>${t('rebootBanner')}</span><div class="btns"><button class="btn" data-act="later">${t('rebootLater')}</button><button class="btn primary" data-act="reboot">${t('rebootNow')}</button></div>`;
   renderBar();
@@ -258,28 +355,32 @@ function render() {
 function renderBar() {
   const n = pending().reduce((s, e) => s + (e.rows?.length ?? 1), 0);
   const scanned = st.cur === 'home' ? st.mods.some((x) => st.scanned[x.id]) : st.scanned[st.cur];
-  const p = st.busy && st.progress;
-  const info = p ? t(p.key, { name: p.title, s: Math.floor((Date.now() - p.start) / 1000) }) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
-  const pct = p ? Math.round((p.done / p.total) * 100) : 0;
+  const p = st.busy && st.progress, d = p?.detail; // d = {text, pct} from a long script (which file, how far)
+  const s = p ? Math.floor((Date.now() - p.start) / 1000) : 0;
+  const info = p ? (d ? t('progressDetail', { name: p.title, text: d.text, s }) : t(p.key, { name: p.title, s })) : scanned ? (n ? t('selected', { n }) : t('nothingSelected')) : t('scanFirst');
+  const pct = p ? Math.round(((p.done + (d ? d.pct / 100 : 0)) / p.total) * 100) : 0;
   $('bar').innerHTML = `${p ? `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` : ''}<span class="info">${esc(info)}</span>
     <div class="btns"><button class="btn" data-act="scan"${st.busy ? ' disabled' : ''}>${st.busy ? t('analyzing') : t(st.cur === 'home' ? 'analyzeAll' : 'analyze')}</button>
     <button class="btn primary" data-act="apply"${st.busy || !n ? ' disabled' : ''}>${t('apply')}</button></div>`;
 }
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act],[data-reveal],[data-row]');
+  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act],[data-reveal],[data-row],[data-undo]');
   if (!el || el.disabled) return;
-  const { nav, toggle, run, act, reveal, row: pickId, n } = el.dataset;
-  if (pickId) { st.rows[pickId][n] = !st.rows[pickId][n]; render(); }
+  const { nav, toggle, run, act, reveal, row: pickId, n, undo: entry } = el.dataset;
+  if (entry !== undefined) undoEntry(Number(entry));
+  else if (pickId) { st.rows[pickId][n] = !st.rows[pickId][n]; render(); }
   else if (reveal) backend.reveal(st.res[reveal]?.rows?.[n]?.path).catch(() => {});
-  else if (nav) { st.cur = nav; render(); }
+  else if (nav) { st.cur = nav; if (nav === 'journal') st.journal = await backend.journalRead().catch(() => []); render(); }
   else if (toggle) { st.sel[toggle] = !st.sel[toggle]; render(); }
   else if (run) {
     const i = st.items[run];
     if (i?.url) backend.openUrl(i.url);
     else if (i && (!i.irreversible || await confirmDialog([{ i, field: 'apply' }]))) execute([{ i, field: 'apply' }]);
   } else if (act === 'scan') scan();
-  else if (act === 'apply') { const list = pending(); if (list.length && await confirmDialog(list)) execute(list); }
+  else if (act === 'apply') { const list = pending(); const ans = list.length && await confirmDialog(list); if (ans) execute(list, ans === 'rp'); }
+  else if (act === 'export') exportProfile();
+  else if (act === 'import') importProfile();
   else if (act === 'later') { st.reboot = false; render(); }
   else if (act === 'reboot') { st.reboot = false; render(); backend.reboot(); }
 });

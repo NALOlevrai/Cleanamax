@@ -45,7 +45,7 @@ Applied changes are logged in `%APPDATA%\Cleanamax\journal.json` as `{time, item
 1. `node tools/new-item.mjs performance my-new-setting` (appends a template item), or copy any item in `catalog/performance.json`.
 2. Fill the fields, then `npm run check`.
 
-Optional `bin: true` when apply sends to the Recycle Bin. Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the grey line), `kind`, `group` (must exist in the module's `groups`), `risk`, `recommended`, `reboot`, `default`, and the PowerShell scripts.
+Optional flags: `bin: true` when apply sends to the Recycle Bin (keys must then be plain paths); `freed: true` when apply prints `{"bytes":N}` for the Home counter; `internal: true` for an item only the app calls; `then: "<item id>"` to re-run another item's detect after apply (uninstaller, then its leftovers). Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the grey line), `kind`, `group` (must exist in the module's `groups`), `risk`, `recommended`, `reboot`, `default`, and the PowerShell scripts.
 
 | kind | looks like | needs |
 |---|---|---|
@@ -94,7 +94,8 @@ New module: add `catalog/<id>.json` (`id` = file name, `icon` = inner SVG markup
 
 - Nothing runs at startup. Detect scripts run only on "Analyser".
 - Admin: the release exe has a `requireAdministrator` manifest (`src-tauri/admin-manifest.xml`, applied in `build.rs` for release only), so Windows asks UAC at launch and HKLM / services / powercfg items work. `npm run dev` (debug) stays unelevated: those items fail there unless the terminal is run as administrator. Elevation assumes the signed-in user is the admin (same HKCU).
-- Not built yet: journal screen, settings export/import, restore point before cleaning.
+- Journal screen (sidebar footer), settings export/import (switches only, import goes through the confirm dialog) and the "restore point first" checkbox in the confirm dialog are built. The restore point is the hidden item `restore-point` (`internal: true`); Windows allows one per 24 h and the script says when it skipped.
+- Compressor: ffmpeg from PATH, else `%LOCALAPPDATA%Cleanamaxfmpeg` (downloaded from a pinned gyan.dev build, SHA-256 checked before extracting). Encoder = first of AV1/HEVC GPU then CPU that passes a 1-second test encode. A long apply writes `%APPDATA%Cleanamaxprogress.json`, which the bottom bar shows. There is no PNG optimizer, so no lossless-images row.
 - Some Health reads need admin (disk wear counters, the boot-time event log): they come back empty or hidden in an unelevated `npm run dev`.
 
 ## License

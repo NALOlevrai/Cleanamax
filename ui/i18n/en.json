@@ -39,5 +39,22 @@
   "analyzeAll": "Analyze everything",
   "points": "{n} point(s) to look at",
   "toEnable": "{n} recommended setting(s)",
-  "allGood": "all good"
+  "allGood": "all good",
+  "journal": "Journal",
+  "journalRows": "{n} item(s)",
+  "journalUndone": "undone",
+  "journalNoUndo": "no undo",
+  "journalEmpty": "Nothing applied yet.",
+  "exportProfile": "Export my settings",
+  "importProfile": "Import settings",
+  "profileExported": "{n} setting(s) exported: the file is in your Downloads",
+  "profileBad": "This file is not a Cleanamax profile",
+  "profileSame": "Nothing to change: this PC already has these settings ({n} unknown ignored)",
+  "turnOn": "turn on",
+  "turnOff": "turn off",
+  "restorePoint": "Create a restore point first",
+  "restorePointNote": "Windows makes only one every 24 h: it is skipped otherwise.",
+  "restorePointFailed": "Restore point not created (turned off in Windows?)",
+  "freedNow": "{size} freed",
+  "progressDetail": "{name}: {text} · {s} s"
 }

@@ -7,7 +7,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const KINDS = ['toggle', 'clean', 'check', 'action', 'info', 'list'];
 const RISKS = ['safe', 'check', 'project'];
 const BOOLS = ['recommended', 'reboot', 'default'];
-const OPTIONAL_BOOLS = ['bin']; // bin: apply sends to the Recycle Bin (no "permanent" warning)
+const OPTIONAL_BOOLS = ['bin', 'freed', 'internal']; // bin: apply sends to the Recycle Bin (no "permanent" warning); freed: apply prints {bytes} for the Home counter; internal: never shown (called by the app itself)
 const SCRIPTS = ['detect', 'apply', 'undo'];
 const errors = [];
 const err = (where, msg) => errors.push(`${where}: ${msg}`);
@@ -47,6 +47,7 @@ for (const f of files) {
     if (i.kind === 'list' && i.apply && !i.pick) err(w, 'a list without "pick" is read-only: remove "apply"');
     if ('pick' in i && (i.kind !== 'list' || !['switch', 'check'].includes(i.pick) || !i.apply)) err(w, '"pick" (switch | check) is for lists with an "apply"');
     if (i.pick === 'switch' && !i.undo) err(w, 'a "switch" list needs "undo" (turning a row back on)');
+    if (i.then && !ids.has(i.then) && !m.items.some((x) => x.id === i.then)) err(w, `"then" must name an item of this module (${i.then})`);
     if (i.irreversible) bilingual(`${w} irreversible`, i.irreversible);
     if (i.kind === 'toggle' && !!i.apply !== !!i.undo) err(w, 'a toggle needs both "apply" and "undo" (or neither, to stay "soon")');
   }

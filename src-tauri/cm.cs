@@ -12,7 +12,6 @@ public static class Cm {
     static readonly HashSet<string> Skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         ".git", "node_modules", "Windows", "Program Files", "Program Files (x86)", "ProgramData",
         "$Recycle.Bin", "System Volume Information", "AppData" };
-    static readonly string[] VideoExt = { ".mp4", ".mkv", ".mov", ".avi" };
 
     static bool Link(DirectoryInfo d) { return (d.Attributes & FileAttributes.ReparsePoint) != 0; }
     static bool Is(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
@@ -115,18 +114,105 @@ public static class Cm {
         } catch { }
     }
 
-    // "bytes|path" for every video file of at least min bytes under root.
-    public static List<string> Videos(string root, long min) {
-        var o = new List<string>(); Vid(new DirectoryInfo(root), min, o); return o;
+    // "bytes|ticks|path" for every file of at least min bytes under root (ticks = last write, UTC). exts = allowed extensions (null = any).
+    // Folders named in skip (plus the built-in Skip list) are not entered; "OneDrive*" in skip also skips every folder starting with OneDrive, ".*" every folder starting with a dot.
+    public static List<string> Files(string root, long min, string[] exts, string[] skip) {
+        var o = new List<string>();
+        Fil(new DirectoryInfo(root), min, exts, SkipSet(skip), o);
+        return o;
     }
-    static void Vid(DirectoryInfo d, long min, List<string> o) {
+    static HashSet<string> SkipSet(string[] extra) {
+        var sk = new HashSet<string>(Skip, StringComparer.OrdinalIgnoreCase);
+        if (extra != null) foreach (var s in extra) sk.Add(s);
+        return sk;
+    }
+    static bool Skipped(HashSet<string> sk, string n) {
+        return sk.Contains(n) || (sk.Contains("OneDrive*") && n.StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase)) || (sk.Contains(".*") && n.StartsWith("."));
+    }
+    static void Fil(DirectoryInfo d, long min, string[] exts, HashSet<string> sk, List<string> o) {
         try {
             foreach (var f in d.EnumerateFiles()) {
                 if (f.Length < min) continue;
-                foreach (var e in VideoExt) if (Is(f.Extension, e)) { o.Add(f.Length + "|" + f.FullName); break; }
+                bool ok = exts == null;
+                if (!ok) foreach (var e in exts) if (Is(f.Extension, e)) { ok = true; break; }
+                if (ok) o.Add(f.Length + "|" + f.LastWriteTimeUtc.Ticks + "|" + f.FullName);
             }
         } catch { }
-        try { foreach (var s in d.EnumerateDirectories()) if (!Link(s) && !Skip.Contains(s.Name)) Vid(s, min, o); } catch { }
+        try { foreach (var s in d.EnumerateDirectories()) if (!Link(s) && !Skipped(sk, s.Name)) Fil(s, min, exts, sk, o); } catch { }
+    }
+
+    // SHA-256 (hex) of a whole file, or of its first + last MB when quick is true.
+    public static string Hash(string path, bool quick) {
+        using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var h = System.Security.Cryptography.SHA256.Create()) {
+            byte[] r;
+            if (!quick) r = h.ComputeHash(s);
+            else {
+                var b = new byte[1 << 20];
+                h.TransformBlock(b, 0, Fill(s, b), null, 0);
+                s.Seek(Math.Max(0, s.Length - (1 << 20)), SeekOrigin.Begin);
+                h.TransformBlock(b, 0, Fill(s, b), null, 0);
+                h.TransformFinalBlock(new byte[0], 0, 0);
+                r = h.Hash;
+            }
+            return BitConverter.ToString(r).Replace("-", "");
+        }
+    }
+    static int Fill(Stream s, byte[] b) { int n = 0, k; while (n < b.Length && (k = s.Read(b, n, b.Length - n)) > 0) n += k; return n; }
+
+    // "hash|bytes|ticks|path" for every file of at least min bytes under root that has an identical twin (same size, same quick hash, same full hash).
+    public static List<string> Dups(string root, long min, string[] skip) {
+        var bySize = new Dictionary<long, List<string[]>>();
+        foreach (var l in Files(root, min, null, skip)) {
+            var f = l.Split(new[] { '|' }, 3);
+            List<string[]> g; long n = long.Parse(f[0]);
+            if (!bySize.TryGetValue(n, out g)) bySize[n] = g = new List<string[]>();
+            g.Add(f);
+        }
+        var o = new ConcurrentBag<string>();
+        var opt = new ParallelOptions { MaxDegreeOfParallelism = 4 };
+        Parallel.ForEach(bySize.Values, opt, g => {
+            if (g.Count < 2) return;
+            foreach (var q in Group(g, true).Values)
+                foreach (var t in Group(q, false))
+                    foreach (var f in t.Value) o.Add(t.Key + "|" + f[0] + "|" + f[1] + "|" + f[2]);
+        });
+        return new List<string>(o);
+    }
+    // Files of g that share a hash with at least one other file of g (unreadable files drop out).
+    static Dictionary<string, List<string[]>> Group(List<string[]> g, bool quick) {
+        var m = new Dictionary<string, List<string[]>>();
+        foreach (var f in g) {
+            string h; try { h = Hash(f[2], quick); } catch { continue; }
+            List<string[]> q; if (!m.TryGetValue(h, out q)) m[h] = q = new List<string[]>();
+            q.Add(f);
+        }
+        var o = new Dictionary<string, List<string[]>>();
+        foreach (var kv in m) if (kv.Value.Count > 1) o[kv.Key] = kv.Value;
+        return o;
+    }
+
+    // Folders with no file anywhere inside (only empty subfolders), outermost only, up to maxDepth levels under root.
+    // The folders directly under root are never listed. Hidden/system folders, links, skipped and unreadable folders count as "not empty".
+    public static List<string> Empty(string root, int maxDepth, string[] skip) {
+        var o = new List<string>();
+        Emp(new DirectoryInfo(root), 0, maxDepth, SkipSet(skip), o);
+        return o;
+    }
+    // True if d holds nothing but empty folders. When it does not, its empty children are listed (not for the root: its children stay).
+    static bool Emp(DirectoryInfo d, int lvl, int max, HashSet<string> sk, List<string> o) {
+        var empty = new List<string>(); bool all = true;
+        try {
+            foreach (var f in d.EnumerateFiles()) { all = false; break; }
+            foreach (var s in d.EnumerateDirectories()) {
+                bool hidden = (s.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0;
+                // dot-folders (.claude, .cargo, .sdk...) belong to tools: never touched
+                if (Link(s) || hidden || Skipped(sk, s.Name) || lvl >= max || s.Name.StartsWith(".")) { all = false; continue; }
+                if (Emp(s, lvl + 1, max, sk, o)) empty.Add(s.FullName); else all = false;
+            }
+        } catch { return false; }
+        if (!all && lvl >= 1) o.AddRange(empty);
+        return all;
     }
 
     // Move a file or folder to the Recycle Bin. No NOCONFIRMATION flag on purpose: if Windows would

@@ -42,15 +42,16 @@
         "en": "Biggest files"
       },
       "desc": {
-        "fr": "Lecture seule",
-        "en": "Read-only"
+        "fr": "Lecture seule : les 50 plus gros fichiers (+ de 500 Mo) de ton profil et des autres disques",
+        "en": "Read-only: the 50 biggest files (500 MB+) of your profile and other drives"
       },
-      "kind": "action",
+      "kind": "list",
       "group": "tools",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Rows (Get-BigFiles)"
     },
     {
       "id": "known-dev-caches",
@@ -77,32 +78,23 @@
         "en": "Duplicates"
       },
       "desc": {
-        "fr": "Fichiers identiques : tu choisis lesquels garder",
-        "en": "Identical files: you choose which to keep"
+        "fr": "Dans tes dossiers Documents, Bureau, Images, Vidéos, Musique, Téléchargements (+ de 4 Mo). Le plus récent de chaque groupe est gardé ; les copies cochées vont à la Corbeille",
+        "en": "In your Documents, Desktop, Pictures, Videos, Music and Downloads folders (4 MB+). The newest of each group is kept; ticked copies go to the Recycle Bin"
       },
-      "kind": "action",
+      "kind": "list",
       "group": "tools",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
-    },
-    {
-      "id": "downloads-sorter",
-      "title": {
-        "fr": "Trieur Téléchargements / Bureau",
-        "en": "Downloads / Desktop sorter"
-      },
-      "desc": {
-        "fr": "Déplace seulement, ne supprime rien",
-        "en": "Only moves files, never deletes"
-      },
-      "kind": "action",
-      "group": "tools",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "freed": true,
+      "detect": "Get-DupRows",
+      "apply": "Remove-DupsPicked",
+      "irreversible": {
+        "fr": "Les copies vont à la Corbeille (restaurables de là), pas d'annulation dans Cleanamax : {names}.",
+        "en": "Copies go to the Recycle Bin (restore from there), no undo in Cleanamax: {names}."
+      }
     }
   ]
 }

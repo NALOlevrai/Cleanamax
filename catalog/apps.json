@@ -111,15 +111,45 @@
         "en": "Full uninstaller"
       },
       "desc": {
-        "fr": "Le programme et ses restes : pas encore fait",
-        "en": "The program and its leftovers: not built yet"
+        "fr": "Lance le désinstalleur du programme lui-même (sa fenêtre peut s'afficher), puis cherche ses restes. Jamais Microsoft, Windows, pilotes ni sécurité",
+        "en": "Runs the program's own uninstaller (its window may show), then looks for its leftovers. Never Microsoft, Windows, drivers or security"
       },
-      "kind": "action",
+      "kind": "list",
       "group": "apps",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "then": "uninstall-leftovers",
+      "detect": "Get-AppRows",
+      "apply": "Remove-AppsPicked",
+      "irreversible": {
+        "fr": "Pas d'annulation dans Cleanamax (le programme se réinstalle depuis son installateur) : {names}.",
+        "en": "No undo in Cleanamax (reinstall from its installer): {names}."
+      }
+    },
+    {
+      "id": "uninstall-leftovers",
+      "title": {
+        "fr": "Restes des programmes désinstallés",
+        "en": "Leftovers of uninstalled programs"
+      },
+      "desc": {
+        "fr": "Dossiers à la Corbeille, clés de registre sauvegardées en .reg (annulables). Le dossier de l'éditeur est décoché",
+        "en": "Folders go to the Recycle Bin, registry keys are backed up as .reg (undoable). The publisher folder starts unchecked"
+      },
+      "kind": "list",
+      "group": "apps",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "check",
+      "freed": true,
+      "detect": "Get-LeftoverRows",
+      "apply": "Remove-LeftoversPicked",
+      "undo": "if(-not ($Prev -and $Prev.prev.dir)){ [Console]::Error.WriteLine('nothing to restore'); exit 1 }; Restore-RegBackup $Prev.prev.dir"
     },
     {
       "id": "local-ai-explain",

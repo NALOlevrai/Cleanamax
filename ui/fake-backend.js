@@ -18,6 +18,10 @@ const SAMPLES = {
   'godot-cache': { bytes: 26e6, count: 1470, paths: ['D:\\Projects\\game\\.godot\\imported', 'D:\\Projects\\game\\.godot\\shader_cache'] },
   'gradle-build': { bytes: 613e6, count: 2312, paths: ['D:\\Projects\\app\\build', 'D:\\Projects\\app\\app\\build'] },
   'big-videos': { rows: [{ path: 'D:\\Videos\\OBS\\2026-01-13 15-27-00.mp4', bytes: 1.96e9 }, { path: 'D:\\Videos\\OBS\\2025-11-16 16-48-23.mp4', bytes: 1.95e9 }], bytes: 3.9e9, count: 2 },
+  'video-compress': { rows: [{ key: 'v1', label: '2026-01-13 15-27-00.mp4', sub: '1,8 Go · H264 · gain estimé ~55 % (1,0 Go) · D:/Videos/OBS', checked: true }, { key: 'v2', label: 'old-hevc.mkv', sub: '0,9 Go · HEVC · déjà compressée, gain faible', checked: false }], note: 'Encodeur : av1_nvenc (carte graphique) · gain estimé 1,0 Go' },
+  'ffmpeg-download': { hidden: true },
+  uninstaller: { rows: [{ key: 'a1', label: 'Aseprite 1.3', sub: 'Igara Studio · 0,1 Go', checked: false }, { key: 'a2', label: 'Audacity 3.7', sub: 'Audacity Team · 0,1 Go', checked: false }] },
+  duplicates: { rows: [{ key: 'd1', label: '[1] clip.mp4', sub: '14 Mo · le plus récent, gardé', checked: false }, { key: 'd2', label: '[1] clip (copie).mp4', sub: '14 Mo · copie', checked: true }], note: '1 groupes, 14 Mo récupérables' },
   'ram-speed': { text: '3200 / 3600 MT/s', ok: false },
   'usb-suspend': { hidden: true },
   'startup-apps': { rows: [{ key: 'run1', label: 'Discord', sub: 'HKCU Run - C:/Users/you/Update.exe', state: true }, { key: 'run2', label: 'Steam', sub: 'HKCU Run', state: false }] },
@@ -30,6 +34,7 @@ const SAMPLES = {
   'refresh-rate': { state: false, note: 'DISPLAY1 60/144 Hz' },
 };
 const toggles = {};
+const log = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (o = {}) => ({ code: 0, stdout: JSON.stringify(o), stderr: '' });
 
@@ -43,7 +48,9 @@ export const fake = {
     if (item.kind === 'toggle') toggles[item.id] = field === 'apply';
     return ok(rows ? { moved: rows.length, failed: [] } : {});
   },
-  journal: async (itemId, undo) => console.log('journal', itemId, undo),
+  journal: async (...a) => { console.log('journal', ...a); log.push({ time: Math.floor(Date.now() / 1000), itemId: a[0], undo: a[1], rows: a[2], bytes: a[3], action: a[4] }); },
+  journalRead: async () => log,
+  progress: async () => '',
   reveal: async (path) => console.log('reveal', path),
   reboot: async () => console.log('reboot'),
   openUrl: async (url) => console.log('openUrl', url),

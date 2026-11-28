@@ -365,15 +365,20 @@
         "en": "Installers already used"
       },
       "desc": {
-        "fr": ".exe et .msi dans Téléchargements : vérifie la liste",
-        "en": ".exe and .msi in Downloads: review the list"
+        "fr": ".exe et .msi dans Téléchargements : déjà installés (cochés), ou vieux de plus de 30 jours (décochés)",
+        "en": ".exe and .msi in Downloads: already installed (ticked), or older than 30 days (unticked)"
       },
-      "kind": "clean",
+      "kind": "list",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "bin": true,
+      "freed": true,
+      "detect": "Get-InstallerRows",
+      "apply": "Remove-PickedToBin 'installer'"
     },
     {
       "id": "empty-folders",
@@ -382,15 +387,20 @@
         "en": "Empty folders"
       },
       "desc": {
-        "fr": "Dans tes dossiers utilisateur seulement",
-        "en": "In your user folders only"
+        "fr": "Dans ton profil seulement (pas AppData, OneDrive, .git) : vont à la Corbeille",
+        "en": "In your profile only (not AppData, OneDrive, .git): go to the Recycle Bin"
       },
-      "kind": "clean",
+      "kind": "list",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "pick": "check",
+      "bin": true,
+      "freed": true,
+      "detect": "Get-EmptyRows",
+      "apply": "Remove-PickedToBin 'empty'"
     },
     {
       "id": "browser-cookies",

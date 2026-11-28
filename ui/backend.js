@@ -7,7 +7,9 @@ const real = {
   catalog: () => call('read_catalog'),
   // field = "detect" | "apply" | "undo": Rust runs that script of the item (by id). rows = row numbers of a pick list (never text). Returns {code, stdout, stderr}
   run: (item, field, rows) => call('run_item', { itemId: item.id, action: field, rows: rows ?? null }),
-  journal: (itemId, undo) => call('journal_append', { itemId, undo }),
+  journal: (itemId, undo, rows, bytes, action) => call('journal_append', { itemId, undo, rows: rows ?? null, bytes: bytes ?? null, action: action ?? null }),
+  journalRead: () => call('journal_read'),
+  progress: () => call('progress'),
   reveal: (path) => call('reveal', { path }),
   reboot: () => call('reboot'),
   openUrl: (url) => call('open_url', { url }),

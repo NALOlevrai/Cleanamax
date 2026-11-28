@@ -18,6 +18,6 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=admin-manifest.xml");
     tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows).app_manifest(
-        tauri_build::AppManifest::new().commands(&["run_item", "read_catalog", "journal_append", "open_url", "reveal", "reboot"]),
+        tauri_build::AppManifest::new().commands(&["run_item", "read_catalog", "journal_append", "journal_read", "progress", "open_url", "reveal", "reboot"]),
     )).unwrap()
 }

@@ -39,5 +39,22 @@
   "analyzeAll": "Tout analyser",
   "points": "{n} point(s) à voir",
   "toEnable": "{n} réglage(s) conseillé(s)",
-  "allGood": "tout va bien"
+  "allGood": "tout va bien",
+  "journal": "Journal",
+  "journalRows": "{n} élément(s)",
+  "journalUndone": "annulé",
+  "journalNoUndo": "pas d'annulation",
+  "journalEmpty": "Rien d'appliqué pour l'instant.",
+  "exportProfile": "Exporter mes réglages",
+  "importProfile": "Importer des réglages",
+  "profileExported": "{n} réglage(s) exporté(s) : le fichier est dans tes Téléchargements",
+  "profileBad": "Ce fichier n'est pas un profil Cleanamax",
+  "profileSame": "Rien à changer : ce PC a déjà ces réglages ({n} inconnu(s) ignoré(s))",
+  "turnOn": "activer",
+  "turnOff": "désactiver",
+  "restorePoint": "Créer un point de restauration avant",
+  "restorePointNote": "Windows n'en crée qu'un toutes les 24 h : il est sauté sinon.",
+  "restorePointFailed": "Point de restauration non créé (désactivé dans Windows ?)",
+  "freedNow": "{size} libérés",
+  "progressDetail": "{name} : {text} · {s} s"
 }

@@ -83,6 +83,9 @@ fn freed_after(old: Option<&str>, stdout: &str) -> Option<String> {
     Some(serde_json::json!({ "bytes": total.saturating_add(add) }).to_string())
 }
 
+/// Items whose apply prints {"bytes": N} (what it freed) that goes into the Home counter: cleans, and items flagged "freed".
+fn frees(item: &serde_json::Value) -> bool { item["kind"] == "clean" || item["freed"] == true }
+
 /// A folder a clean may touch: absolute local path (see reveal_ok), below a drive root, still existing.
 fn trash_ok(p: &str) -> bool { reveal_ok(p) && std::path::Path::new(p).components().count() > 2 }
 
@@ -137,7 +140,7 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
             pending_prev().lock().unwrap().insert(item_id.clone(), p);
         }
     }
-    if action == "apply" && res.code == 0 && item["kind"] == "clean" {
+    if action == "apply" && res.code == 0 && frees(item) {
         if let Ok(file) = journal_file().map(|f| f.with_file_name("freed.json")) {
             if let Some(new) = freed_after(fs::read_to_string(&file).ok().as_deref(), &res.stdout) { let _ = fs::write(file, new); }
         }
@@ -151,21 +154,38 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
 #[tauri::command]
 fn read_catalog() -> Result<&'static Vec<serde_json::Value>, String> { catalog() }
 
-/// Append {time, itemId, undo[, prev]} to %APPDATA%\Cleanamax\journal.json. `prev` = the state the last apply replaced. `undo` is the action that reverts it
+/// Append {time, itemId, undo, rows, bytes, action[, prev]} to %APPDATA%\Cleanamax\journal.json. `prev` = the state the last apply replaced. `undo` is the action that reverts it
 /// ("apply" | "undo"), or null if it cannot be reverted. Undo later goes through run_item, never script text.
+/// rows / bytes / action ("apply" | "undo": what was run) are only shown in the Journal screen.
 #[tauri::command]
-fn journal_append(item_id: String, undo: Option<String>) -> Result<(), String> {
+fn journal_append(item_id: String, undo: Option<String>, rows: Option<u64>, bytes: Option<u64>, action: Option<String>) -> Result<(), String> {
     find_item(&item_id)?;
     if undo.as_deref().is_some_and(|u| u != "apply" && u != "undo") { return Err("bad undo".into()); }
+    if action.as_deref().is_some_and(|u| u != "apply" && u != "undo") { return Err("bad action".into()); }
     let file = journal_file()?;
     fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
     let mut all: Vec<serde_json::Value> = fs::read_to_string(&file).ok()
         .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let mut entry = serde_json::json!({ "time": secs, "itemId": item_id, "undo": undo });
+    let mut entry = serde_json::json!({ "time": secs, "itemId": item_id, "undo": undo, "rows": rows, "bytes": bytes, "action": action });
     if let Some(p) = pending_prev().lock().unwrap().remove(&item_id) { entry["prev"] = p; }
     all.push(entry);
     fs::write(&file, serde_json::to_string_pretty(&all).unwrap()).map_err(|e| e.to_string())
+}
+
+/// The journal, as written by journal_append (empty list if there is none yet).
+#[tauri::command]
+fn journal_read() -> Result<Vec<serde_json::Value>, String> {
+    Ok(fs::read_to_string(journal_file()?).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+}
+
+/// What a long apply (video compression...) is doing: the {text, pct} its script keeps in %APPDATA%\Cleanamax\progress.json. "" when nothing runs
+/// (a file older than 2 minutes is a leftover of a crash).
+#[tauri::command]
+fn progress() -> String {
+    let Ok(file) = journal_file().map(|f| f.with_file_name("progress.json")) else { return String::new() };
+    let fresh = fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < 120);
+    if fresh { fs::read_to_string(file).unwrap_or_default().trim_start_matches('\u{feff}').to_string() } else { String::new() }
 }
 
 fn link_ok(url: &str) -> bool {
@@ -206,7 +226,7 @@ fn reboot() -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![run_item, read_catalog, journal_append, open_url, reveal, reboot])
+        .invoke_handler(tauri::generate_handler![run_item, read_catalog, journal_append, journal_read, progress, open_url, reveal, reboot])
         .run(tauri::generate_context!())
         .expect("error while running Cleanamax");
 }
@@ -272,6 +292,25 @@ mod tests {
         assert_eq!(freed_after(Some(r#"{"bytes":500}"#), r#"{"bytes":1500}"#).as_deref(), Some(r#"{"bytes":2000}"#));
         assert_eq!(freed_after(Some("junk"), r#"{"bytes":7}"#).as_deref(), Some(r#"{"bytes":7}"#));
         assert!(freed_after(Some(r#"{"bytes":5}"#), r#"{"moved":1}"#).is_none() && freed_after(None, "not json").is_none());
+    }
+    #[test]
+    fn freed_counter_items() {
+        assert!(frees(find_item("temp-user").unwrap()) && frees(find_item("video-compress").unwrap()) && frees(find_item("duplicates").unwrap()));
+        assert!(!frees(find_item("big-files").unwrap()) && !frees(find_item("game-mode").unwrap()));
+    }
+    #[test]
+    fn internal_and_follow_up_items_exist() {
+        for m in catalog().unwrap() { for i in m["items"].as_array().unwrap() {
+            if let Some(t) = i["then"].as_str() { assert!(find_item(t).is_ok(), "{}", i["id"]); }
+        } }
+        assert_eq!(find_item("restore-point").unwrap()["internal"], true);
+        assert!(find_item("restore-point").unwrap()["apply"].is_string());
+    }
+    #[test]
+    fn journal_append_rejects_bad_values() {
+        assert_eq!(journal_append("nope".into(), None, None, None, None).err().as_deref(), Some("unknown item: nope"));
+        assert_eq!(journal_append("game-mode".into(), Some("rm".into()), None, None, None).err().as_deref(), Some("bad undo"));
+        assert_eq!(journal_append("game-mode".into(), None, None, None, Some("x".into())).err().as_deref(), Some("bad action"));
     }
     #[test]
     fn catalog_embedded() { assert!(find_item("game-mode").is_ok() && find_item("nope").is_err()); }

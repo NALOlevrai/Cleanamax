@@ -104,10 +104,7 @@ function Get-BigFolders {
 
 # Video files over 500 MB: user folders (not AppData) + every non-system drive.
 function Get-BigVideos {
-  Use-Cm
-  $roots = @($env:USERPROFILE) + @($Drives | Where-Object { $_ -ne "$env:SystemDrive\" })
-  $v = foreach ($r in $roots) { [Cm]::Videos($r, 500MB) }
-  $v | ForEach-Object { $b, $p = $_ -split '\|', 2; @{ path = $p; bytes = [int64]$b } } | Sort-Object { $_.bytes } -Descending | Select-Object -First 20
+  Get-FileList (Get-UserRoots) 500MB ".mp4", ".mkv", ".mov", ".avi" $null | Sort-Object Bytes -Descending | Select-Object -First 20 | ForEach-Object { @{ path = $_.Path; bytes = $_.Bytes } }
 }
 
 function Get-DevCacheSizes {
@@ -276,7 +273,7 @@ $TelSvcs = 'DiagTrack', 'dmwappushservice'
 # ---------- list items with row actions ----------
 # A list item with "pick" returns {rows:[{key,label,sub,state|checked}]}. key = fields joined by a tab. The UI sends row numbers, Rust hands back the keys of
 # the picked rows as $AnalysedHex (from its own memory of the last detect). apply/undo then work on those keys and print {moved,failed,prev}.
-function Write-ListRows($Rows) { @{ rows = @($Rows); count = @($Rows).Count } | ConvertTo-Json -Compress -Depth 5 }
+function Write-ListRows($Rows, $Note) { $o = @{ rows = @($Rows); count = @($Rows).Count }; if ($Note) { $o.note = $Note }; $o | ConvertTo-Json -Compress -Depth 5 }
 function Get-PickedKeys { if ($null -ne $AnalysedHex) { @((ConvertFrom-Hex $AnalysedHex) -split "`n" | Where-Object { $_ }) } else { $null } }
 # Keys to work on: the picked rows, else (undo from the "Annuler" toast) the ones the last apply recorded in $Prev.
 function Get-Targets { $k = Get-PickedKeys; if ($null -ne $k) { $k } elseif ($Prev -and $Prev.prev) { @(@($Prev.prev) | ForEach-Object { $_.key }) } else { @() } }
@@ -505,9 +502,9 @@ function Get-DeadShortcuts {
 }
 function ConvertTo-RegExe([string]$P) { $P -replace '^HKLM:\\', 'HKLM\' -replace '^HKCU:\\', 'HKCU\' }
 # apply: export, then remove. Nothing is removed unless its export worked. prev = the backup folder, for undo.
-function Remove-RegPicked {
+function Remove-RegKeys($Keys) {
   $dir = Join-Path $RegBackups (Get-Date -Format 'yyyy-MM-dd_HHmmss'); $st = @{ n = 0; done = @{} }
-  $r = Invoke-Each (Get-PickedKeys) {
+  $r = Invoke-Each $Keys {
     param($k)
     $f = $k -split "`t"; $isVal = $f[0] -eq 'runval'
     $path = $f[1]
@@ -528,8 +525,9 @@ function Remove-RegPicked {
     Invoke-Row "remove $path $(if ($isVal) { $f[2] })" { if ($isVal) { Remove-ItemProperty -LiteralPath $path -Name $f[2] } else { Remove-Item -LiteralPath $path -Recurse -Force } }
   }
   $r.prev = @{ dir = $dir }
-  Write-Each $r
+  $r
 }
+function Remove-RegPicked { Write-Each (Remove-RegKeys (Get-PickedKeys)) }
 # undo: re-import the .reg files of one backup folder (only those that touch Uninstall / App Paths / Run).
 function Restore-RegBackup([string]$Dir) {
   $root = [IO.Path]::GetFullPath($RegBackups) + '\'; $d = [IO.Path]::GetFullPath($Dir) + '\'
@@ -916,3 +914,435 @@ function Update-WingetPicked {
 
 # ----- Home -----
 function Write-Freed { $b = 0; try { $b = [int64](Get-Content -Raw -LiteralPath "$env:APPDATA\Cleanamax\freed.json" -ErrorAction Stop | ConvertFrom-Json).bytes } catch { }; @{ bytes = $b } | ConvertTo-Json -Compress }
+
+# ---------- Compressor, disk-space extras, uninstaller ----------
+$AppDir = "$env:APPDATA\Cleanamax"
+$ProjSkip = [string[]]('.git', '.godot', '.gradle', 'build', 'Intermediate', 'Saved', 'DerivedDataCache', 'OneDrive*') # engine/project folders and cloud folders: never scanned by the compressor, duplicates, empty folders
+function Get-UserRoots { @($env:USERPROFILE) + @($Drives | Where-Object { $_ -ne "$env:SystemDrive\" }) }
+# Files of at least $Min bytes under the roots: {Bytes, Time (local), Path}.
+function Get-FileList($Roots, [long]$Min, [string[]]$Exts, [string[]]$Skip) {
+  Use-Cm
+  foreach ($r in $Roots) { foreach ($l in [Cm]::Files($r, $Min, $Exts, $Skip)) { $b, $t, $p = $l -split '\|', 3; [pscustomobject]@{ Bytes = [int64]$b; Time = ([datetime]::new([int64]$t, 'Utc')).ToLocalTime(); Path = $p } } }
+}
+function Get-Gb([double]$B) { if ($B -ge 1GB) { '{0:N1} {1}' -f ($B / 1GB), (T 'Go' 'GB') } elseif ($B -ge 1MB) { '{0:N0} {1}' -f ($B / 1MB), (T 'Mo' 'MB') } else { '{0:N0} {1}' -f ($B / 1KB), (T 'Ko' 'KB') } }
+
+# Small settings file (toggles that are not a Windows setting): %APPDATA%\Cleanamax\settings.json = {"item-id": true/false}.
+$SettingsFile = "$AppDir\settings.json"
+function Read-Settings { $h = @{}; try { $j = Get-Content -Raw -LiteralPath $SettingsFile -ErrorAction Stop | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { $h[$p.Name] = [bool]$p.Value } } catch { }; $h }
+function Get-Setting([string]$Id) { $h = Read-Settings; [bool]$h[$Id] }
+function Set-Setting([string]$Id, [bool]$V) {
+  Invoke-Change "setting $Id = $V" { $h = Read-Settings; $h[$Id] = $V; New-Item -ItemType Directory -Force -Path $AppDir | Out-Null; $h | ConvertTo-Json -Compress | Set-Content -LiteralPath $SettingsFile -Encoding UTF8 }
+}
+function Write-Setting([string]$Id) { Write-Json @{ state = (Get-Setting $Id) } }
+
+# Progress of a long apply: the app reads this file once a second and shows it in the bottom bar.
+function Write-Prog([string]$Text, [double]$Pct) {
+  if ($DryRun) { return }
+  New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
+  [IO.File]::WriteAllText("$AppDir\progress.json", (@{ text = $Text; pct = [int][math]::Round($Pct) } | ConvertTo-Json -Compress)) # UTF-8 without BOM: the app parses it
+}
+function Clear-Prog { Remove-Item -LiteralPath "$AppDir\progress.json" -Force -ErrorAction SilentlyContinue }
+
+# Run a native tool, return {code, out}. stderr is folded into out and never throws.
+function Invoke-Native([string]$Exe, [string[]]$A) {
+  $ErrorActionPreference = 'Continue'
+  $o = (& $Exe @A 2>&1 | Out-String)
+  @{ code = $LASTEXITCODE; out = $o.Trim() }
+}
+function Join-Args([string[]]$A) { ($A | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '') + '"' } else { $_ } }) -join ' ' }
+
+# ----- ffmpeg: from PATH, else the copy Cleanamax downloaded -----
+$FfDir = "$env:LOCALAPPDATA\Cleanamax\ffmpeg"
+$FfUrl = 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip' # fixed official build (the one the ffmpeg site links for Windows), never a user-given URL
+$FfSha = 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD'
+function Get-Tool([string]$Name) {
+  $c = Get-Command "$Name.exe" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($c) { return $c.Source }
+  $p = Join-Path $FfDir "$Name.exe"; if (Test-Path -LiteralPath $p) { $p }
+}
+function Write-FfmpegState { if ((Get-Tool 'ffmpeg') -and (Get-Tool 'ffprobe')) { Write-Hidden } else { Write-Json @{ note = T 'ffmpeg est absent : t\u00e9l\u00e9charge-le (environ 120 Mo) pour compresser.' 'ffmpeg is missing: download it (about 120 MB) to compress.' } } }
+function Install-Ffmpeg {
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ('cleanamax-ffmpeg-' + [guid]::NewGuid().ToString('N'))
+  Invoke-Change "download $FfUrl (SHA-256 $FfSha) to $FfDir" {
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    try {
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      $ProgressPreference = 'SilentlyContinue'
+      $zip = Join-Path $tmp 'ffmpeg.zip'
+      Invoke-WebRequest -Uri $FfUrl -OutFile $zip -UseBasicParsing
+      if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $FfSha) { throw 'the download does not match the pinned SHA-256: nothing was extracted' }
+      Expand-Archive -LiteralPath $zip -DestinationPath "$tmp\x" -Force
+      New-Item -ItemType Directory -Force -Path $FfDir | Out-Null
+      foreach ($n in 'ffmpeg', 'ffprobe') {
+        $f = Get-ChildItem -LiteralPath "$tmp\x" -Recurse -Filter "$n.exe" | Select-Object -First 1
+        if (-not $f) { throw "$n.exe is not in the archive" }
+        Copy-Item -LiteralPath $f.FullName -Destination $FfDir -Force
+      }
+    } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } # our own temp download
+  }
+  Write-Json @{ note = $(if ($DryRun) { '(dry run)' } else { T 'ffmpeg install\u00e9 et v\u00e9rifi\u00e9 (SHA-256).' 'ffmpeg installed and checked (SHA-256).' }) }
+}
+
+# ----- Encoders, best first: GPU AV1, GPU HEVC, then CPU. A 1-second test encode decides, not the encoder list. -----
+$Encoders = @(
+  @{ n = 'av1_nvenc'; av1 = $true; gpu = $true; a = '-preset', 'p5', '-rc', 'vbr', '-cq', '30', '-b:v', '0' },
+  @{ n = 'hevc_nvenc'; av1 = $false; gpu = $true; a = '-preset', 'p5', '-rc', 'vbr', '-cq', '28', '-b:v', '0' },
+  @{ n = 'av1_amf'; av1 = $true; gpu = $true; a = '-quality', 'quality', '-rc', 'cqp', '-qp_i', '30', '-qp_p', '30', '-qp_b', '30' },
+  @{ n = 'hevc_amf'; av1 = $false; gpu = $true; a = '-quality', 'quality', '-rc', 'cqp', '-qp_i', '27', '-qp_p', '27', '-qp_b', '27' },
+  @{ n = 'av1_qsv'; av1 = $true; gpu = $true; a = '-global_quality', '30', '-preset', 'slow' },
+  @{ n = 'hevc_qsv'; av1 = $false; gpu = $true; a = '-global_quality', '27', '-preset', 'slow' },
+  @{ n = 'libsvtav1'; av1 = $true; gpu = $false; a = '-crf', '32', '-preset', '6' },
+  @{ n = 'libx265'; av1 = $false; gpu = $false; a = '-crf', '26', '-preset', 'medium' }
+)
+function Get-Encoder([string]$Ff, [bool]$Hevc) {
+  $have = (Invoke-Native $Ff @('-hide_banner', '-encoders')).out
+  foreach ($e in $Encoders) {
+    if (($Hevc -and $e.av1) -or $have -notmatch "(?m)^\s*V\S*\s+$($e.n)\s") { continue }
+    $t = Invoke-Native $Ff (@('-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=1', '-c:v', $e.n) + $e.a + @('-frames:v', '30', '-f', 'null', '-'))
+    if ($t.code -eq 0) { return $e }
+  }
+}
+function Get-VideoInfo([string]$Fp, [string]$Path) {
+  $o = Invoke-Native $Fp @('-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name:format=duration', '-of', 'json', $Path)
+  try { $j = $o.out | ConvertFrom-Json; @{ codec = [string]$j.streams[0].codec_name; dur = [double]::Parse([string]$j.format.duration, [Globalization.CultureInfo]::InvariantCulture) } } catch { @{ codec = ''; dur = 0 } }
+}
+
+# Video list: > 300 MB, .mp4/.mkv, user folders + non-system drives, never inside project folders. Gain = a rough estimate from the codec (the real gain is checked at apply).
+function Get-VideoRows {
+  $ff = Get-Tool 'ffmpeg'; $fp = Get-Tool 'ffprobe'
+  $enc = $null; if ($ff -and $fp) { $enc = Get-Encoder $ff (Get-Setting 'hevc-compatible') }
+  $files = Get-FileList (Get-UserRoots) 300MB ('.mp4', '.mkv') $ProjSkip | Where-Object { $_.Path -notlike '*.cleanamax.tmp.*' } | Sort-Object Bytes -Descending | Select-Object -First 60
+  $rows = @(); $total = 0
+  foreach ($f in $files) {
+    $info = if ($fp) { Get-VideoInfo $fp $f.Path } else { @{ codec = ''; dur = 0 } }
+    $c = $info.codec
+    $gain = if (-not $enc) { 0 } elseif ($c -in 'hevc', 'av1') { if ($enc.av1 -and $c -ne 'av1') { 0.25 } else { 0.05 } } else { if ($enc.av1) { 0.55 } else { 0.45 } }
+    $sub = '{0} {1} {2} {3} ' -f (Get-Gb $f.Bytes), $Dot, $(if ($c) { $c.ToUpper() } else { '?' }), $Dot
+    $sub += if (-not $enc) { T 'ffmpeg manquant' 'ffmpeg missing' } elseif ($gain -lt 0.1) { T 'd\u00e9j\u00e0 compress\u00e9e, gain faible' 'already compressed, small gain' } else { (T 'gain estim\u00e9 ~' 'estimated gain ~') + ('{0:N0} % ({1})' -f ($gain * 100), (Get-Gb ($f.Bytes * $gain))) }
+    $sub += " $Dot $($f.Path)"
+    if ($gain -ge 0.25) { $total += $f.Bytes * $gain }
+    $rows += @{ key = $f.Path; label = [IO.Path]::GetFileName($f.Path); sub = $sub; checked = ($gain -ge 0.25) }
+  }
+  $note = if ($enc) {
+    $t = (T "Encodeur : " "Encoder: ") + $enc.n + $(if ($enc.gpu) { T " (carte graphique)" " (graphics card)" } else { T " (processeur : lent)" " (CPU: slow)" })
+    if ($total) { $t += " $Dot " + (T "gain estim\u00e9 " "estimated gain ") + (Get-Gb $total) }
+    $t
+  } elseif ($ff) { T "Aucun encodeur utilisable" "No usable encoder" } else { T "ffmpeg absent" "ffmpeg missing" }
+  Write-ListRows $rows $note
+}
+function Get-WavRows {
+  $files = Get-FileList (Get-UserRoots) 20MB ('.wav') $ProjSkip | Sort-Object Bytes -Descending | Select-Object -First 60
+  Write-ListRows @($files | ForEach-Object { @{ key = $_.Path; label = [IO.Path]::GetFileName($_.Path); sub = "$(Get-Gb $_.Bytes) $Dot $($_.Path)"; checked = $false } }) $null
+}
+
+# Read the last out_time_us ffmpeg wrote in its -progress file (-1 if none yet).
+function Read-OutTime([string]$Path) {
+  try {
+    $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite'); $r = New-Object IO.StreamReader $fs
+    try { $m = [regex]::Matches($r.ReadToEnd(), 'out_time_us=(\d+)'); if ($m.Count) { [double]$m[$m.Count - 1].Groups[1].Value / 1e6 } else { -1 } } finally { $r.Dispose() }
+  } catch { -1 }
+}
+function Invoke-Encode([string]$Ff, [string[]]$A, [double]$Dur, [string]$Label, [int]$Idx, [int]$N) {
+  $tag = [guid]::NewGuid().ToString('N'); $prog = Join-Path ([IO.Path]::GetTempPath()) "cleanamax-$tag.prog"; $err = Join-Path ([IO.Path]::GetTempPath()) "cleanamax-$tag.err"
+  try {
+    $p = Start-Process -FilePath $Ff -ArgumentList (Join-Args (@('-progress', $prog) + $A)) -NoNewWindow -PassThru -RedirectStandardError $err
+    [void]$p.Handle
+    while (-not $p.HasExited) {
+      Start-Sleep -Milliseconds 800
+      $t = Read-OutTime $prog
+      if ($t -ge 0 -and $Dur -gt 0) { Write-Prog "$Idx/$N $Label" (100 * ($Idx - 1 + [math]::Min(1, $t / $Dur)) / $N) }
+    }
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { throw ('ffmpeg failed: ' + ((Get-Content -LiteralPath $err -ErrorAction SilentlyContinue | Select-Object -Last 1))) }
+  } finally { Remove-Item -LiteralPath $prog, $err -Force -ErrorAction SilentlyContinue }
+}
+# Encode $Src to $Tmp, check the result, and only then: original to the Recycle Bin, $Tmp renamed to $Out. Any failure leaves the original and removes $Tmp.
+# Checks: the new file has the stream, its duration is within $Tol s of the original, and it is smaller by at least $MinGain.
+function Convert-Media([string]$Src, [string]$Out, [string]$Tmp, [string[]]$A, [string]$Stream, [double]$MinGain, [double]$Tol, [int]$Idx, [int]$N) {
+  $ff = Get-Tool 'ffmpeg'; $fp = Get-Tool 'ffprobe'
+  $old = (Get-Item -LiteralPath $Src).Length
+  $dur = (Get-VideoInfo $fp $Src).dur
+  if ($Stream -eq 'a') { $dur = [double]::Parse((Invoke-Native $fp @('-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', $Src)).out, [Globalization.CultureInfo]::InvariantCulture) }
+  if ($dur -le 0) { throw 'cannot read the duration' }
+  if ((Test-Path -LiteralPath $Out) -and $Out -ne $Src) { throw 'a file with the new name already exists' }
+  Invoke-Row "encode $Src -> $Tmp, then check, Recycle Bin, rename to $Out" {
+    Remove-Item -LiteralPath $Tmp -Force -ErrorAction SilentlyContinue # a leftover of an earlier run
+    try {
+      Invoke-Encode $ff (@('-hide_banner', '-y', '-nostdin', '-v', 'error', '-stats_period', '1', '-i', $Src) + $A + @($Tmp)) $dur ([IO.Path]::GetFileName($Src)) $Idx $N
+      $new = (Get-Item -LiteralPath $Tmp).Length
+      $ty = (Invoke-Native $fp @('-v', 'error', '-select_streams', "${Stream}:0", '-show_entries', 'stream=codec_type', '-of', 'default=nw=1:nk=1', $Tmp)).out
+      if (-not $ty) { throw 'the new file has no stream to play' }
+      $nd = [double]::Parse((Invoke-Native $fp @('-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', $Tmp)).out, [Globalization.CultureInfo]::InvariantCulture)
+      if ([math]::Abs($nd - $dur) -gt $Tol) { throw ('the new file does not last as long ({0:N1} s instead of {1:N1} s)' -f $nd, $dur) }
+      if ($new -gt $old * (1 - $MinGain) -or $new -ge $old) { throw ('not smaller by {0:N0} % or more: original kept' -f ($MinGain * 100)) }
+    } catch { Remove-Item -LiteralPath $Tmp -Force -ErrorAction SilentlyContinue; throw }
+    try { Remove-ToBin $Src } catch { Remove-Item -LiteralPath $Tmp -Force -ErrorAction SilentlyContinue; throw }
+    Move-Item -LiteralPath $Tmp -Destination $Out
+    $script:Freed += $old - $new
+  }
+}
+# apply of the video / audio lists: one file after the other, progress in the bar, {moved,failed,bytes (saved),note}.
+function Compress-Picked([string]$Kind) {
+  $ff = Get-Tool 'ffmpeg'
+  if (-not $ff -or -not (Get-Tool 'ffprobe')) { [Console]::Error.WriteLine('ffmpeg is missing'); exit 1 }
+  $keys = @(Get-PickedKeys); $script:Freed = 0; $script:Idx = 0
+  $enc = $null
+  if ($Kind -eq 'video') { $enc = Get-Encoder $ff (Get-Setting 'hevc-compatible'); if (-not $enc) { [Console]::Error.WriteLine('no usable encoder'); exit 1 } }
+  try {
+    $r = Invoke-Each $keys { param($k)
+      $script:Idx++
+      $ext = [IO.Path]::GetExtension($k).ToLower(); $base = $k.Substring(0, $k.Length - $ext.Length)
+      if ($k -notmatch '^[A-Za-z]:\\' -or $k.StartsWith($env:SystemRoot, 'OrdinalIgnoreCase') -or $k -like '*.cleanamax.tmp.*' -or -not (Test-Path -LiteralPath $k -PathType Leaf)) { throw 'not a file to compress' }
+      if ($Kind -eq 'video') {
+        if ($ext -notin '.mp4', '.mkv') { throw 'only .mp4 and .mkv' }
+        $a = @('-map', '0:v:0', '-map', '0:a?')
+        if ($ext -eq '.mkv') { $a += '-map', '0:s?', '-c:s', 'copy' }
+        $a += @('-c:v', $enc.n) + $enc.a + @('-c:a', 'copy', '-map_metadata', '0')
+        if ($ext -eq '.mp4') { $a += '-movflags', '+faststart'; if ($enc.n -match 'hevc|265') { $a += '-tag:v', 'hvc1' } }
+        Convert-Media $k $k "$base.cleanamax.tmp$ext" $a 'v' 0.10 1 $script:Idx $keys.Count
+      } else {
+        if ($ext -ne '.wav') { throw 'only .wav' }
+        Convert-Media $k "$base.flac" "$base.cleanamax.tmp.flac" @('-map', '0:a:0', '-c:a', 'flac', '-compression_level', '8', '-map_metadata', '0') 'a' 0 0.5 $script:Idx $keys.Count
+      }
+    }
+  } finally { Clear-Prog }
+  $r.bytes = [int64]$script:Freed
+  if ($Kind -eq 'video' -and (Get-Setting 'shutdown-when-done')) {
+    Invoke-Change 'shutdown /s /t 60' { shutdown /s /t 60 /c 'Cleanamax: compression finished' | Out-Null }
+    Set-Setting 'shutdown-when-done' $false # one shot, so a forgotten switch never shuts the PC down later
+    $r.note = T 'Extinction dans 60 secondes. Pour annuler : bouton \u00ab Annuler l''extinction \u00bb.' 'Shutting down in 60 seconds. To cancel: the "Cancel shutdown" button.'
+  }
+  Write-Each $r
+}
+function Stop-Shutdown {
+  Invoke-Change 'shutdown /a' { shutdown /a 2>&1 | Out-Null }
+  $global:LASTEXITCODE = 0
+  Write-Json @{ note = T 'Extinction annul\u00e9e (si elle \u00e9tait programm\u00e9e).' 'Shutdown cancelled (if one was scheduled).' }
+}
+
+# ----- Disk space extras -----
+function Get-BigFiles {
+  Get-FileList (Get-UserRoots) 500MB $null $null | Sort-Object Bytes -Descending | Select-Object -First 50 | ForEach-Object { @{ path = $_.Path; bytes = $_.Bytes } }
+}
+# Duplicates only in the user's own content folders (Desktop, Documents, Downloads, Pictures, Videos, Music; not OneDrive), never in tool/dependency folders
+# or among programs and scripts: identical files there are often copies a tool needs (rustup proxies, venv launchers).
+# >= 4 MB: same size, then SHA-256 of first+last MB, then of the whole file. The newest of each group is kept (unchecked).
+$DupSkip = [string[]]($ProjSkip + '.*', 'venv', 'env', 'site-packages', 'target', 'bin', 'obj', 'Packages', 'Library')
+$DupCodeRe = '(?i)\.(exe|dll|sys|so|dylib|jar|pyd|pyc|py|bat|cmd|ps1|lib|a|o|node)$'
+function Get-DupRoots {
+  @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), [Environment]::GetFolderPath('MyPictures'), [Environment]::GetFolderPath('MyVideos'), [Environment]::GetFolderPath('MyMusic'), "$env:USERPROFILE\Downloads") |
+    Where-Object { $_ -and $_ -notmatch '(?i)\\OneDrive' -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+}
+# key = hash <tab> kept copy <tab> path: apply re-hashes both and refuses anything that changed.
+function Get-DupRows {
+  Use-Cm
+  $g = @{}
+  foreach ($l in (Get-DupRoots | ForEach-Object { [Cm]::Dups($_, 4MB, $DupSkip) })) { $h, $b, $t, $p = $l -split '\|', 4; if ($p -match $DupCodeRe) { continue }; if (-not $g[$h]) { $g[$h] = @() }; $g[$h] += [pscustomobject]@{ B = [int64]$b; T = [int64]$t; P = $p } }
+  $rows = @(); $waste = 0; $n = 0
+  foreach ($h in ($g.Keys | Sort-Object { ($g[$_].Count - 1) * $g[$_][0].B } -Descending | Select-Object -First 40)) {
+    $n++; $files = @($g[$h] | Sort-Object T -Descending); $keep = $files[0].P; $waste += ($files.Count - 1) * $files[0].B
+    foreach ($f in $files) { $rows += @{ key = "$h`t$keep`t$($f.P)"; label = "[$n] $([IO.Path]::GetFileName($f.P))"; sub = "$(Get-Gb $f.B) $Dot $(if ($f.P -eq $keep) { T 'le plus r\u00e9cent, gard\u00e9' 'newest, kept' } else { T 'copie' 'copy' }) $Dot $($f.P)"; checked = ($f.P -ne $keep) } }
+  }
+  Write-ListRows $rows $(if ($n) { T "$n groupes, $(Get-Gb $waste) r\u00e9cup\u00e9rables" "$n groups, $(Get-Gb $waste) recoverable" })
+}
+function Remove-DupsPicked {
+  Use-Cm; $script:Freed = 0; $script:HashMemo = @{}
+  $hash = { param($p) if (-not $script:HashMemo[$p]) { $script:HashMemo[$p] = [Cm]::Hash($p, $false) }; $script:HashMemo[$p] }
+  $r = Invoke-Each (Get-PickedKeys) { param($k)
+    $h, $keep, $p = $k -split "`t", 3
+    if ($p -ieq $keep) { throw 'newest copy: kept on purpose' }
+    if (-not (Get-DupRoots | Where-Object { $p.StartsWith($_ + '\', 'OrdinalIgnoreCase') }) -or $p -match $DupCodeRe -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { throw 'not a file of your content folders' }
+    if (-not (Test-Path -LiteralPath $keep -PathType Leaf)) { throw 'the copy to keep is gone' }
+    if ((& $hash $p) -ne $h -or (& $hash $keep) -ne $h) { throw 'the file changed since the analysis' }
+    $sz = (Get-Item -LiteralPath $p).Length
+    Invoke-Row "Recycle Bin: $p (twin of $keep)" { Remove-ToBin $p }
+    $script:Freed += $sz
+  }
+  $r.bytes = [int64]$script:Freed
+  Write-Each $r
+}
+
+# ----- Installers already used (Downloads) -----
+function Get-InstalledNames { foreach ($root in $RegRoots.Uninstall) { if (Test-Path -LiteralPath $root) { foreach ($k in Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue) { $n = [string]$k.GetValue('DisplayName'); if ($n) { @{ n = $n; v = [string]$k.GetValue('DisplayVersion') } } } } } }
+function Get-Ver([string]$S) { if ($S -match '\d+(\.\d+)+') { try { [version]$matches[0] } catch { } } }
+function ConvertTo-Norm([string]$S) { $S.ToLower() -replace '[^a-z0-9]', '' }
+function Get-MsiProductName([string]$Path) {
+  try {
+    $wi = New-Object -ComObject WindowsInstaller.Installer; $im = [Reflection.BindingFlags]::InvokeMethod
+    $db = $wi.GetType().InvokeMember('OpenDatabase', $im, $null, $wi, @($Path, 0))
+    $v = $db.GetType().InvokeMember('OpenView', $im, $null, $db, @("SELECT Value FROM Property WHERE Property='ProductName'"))
+    [void]$v.GetType().InvokeMember('Execute', $im, $null, $v, $null)
+    $rec = $v.GetType().InvokeMember('Fetch', $im, $null, $v, $null)
+    if ($rec) { $rec.GetType().InvokeMember('StringData', [Reflection.BindingFlags]::GetProperty, $null, $rec, @(1)) }
+  } catch { }
+}
+# Names an installer goes by: product name, description, and its file name without version/arch words.
+function Get-InstallerNames([IO.FileInfo]$F) {
+  $n = @()
+  if ($F.Extension -eq '.exe') { try { $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($F.FullName); $n += $v.ProductName, $v.FileDescription } catch { } } else { $n += Get-MsiProductName $F.FullName }
+  $n += $F.BaseName -replace '(?i)(setup|install(er)?|x64|x86|amd64|win(32|64|dows)?|64bit|32bit|stable|latest|offline|\d+([._-]\d+)*)', ''
+  $n | Where-Object { $_ -and (ConvertTo-Norm $_).Length -ge 4 -and (ConvertTo-Norm $_) -notin 'setup', 'installer', 'install', 'update', 'launcher' }
+}
+# .exe/.msi in Downloads: recognised as an installed program (checked), or older than 30 days and not recognised (unchecked). Matching is by name, so it is shown on every row.
+function Get-InstallerRows {
+  $dir = "$env:USERPROFILE\Downloads"
+  if (-not (Test-Path -LiteralPath $dir)) { return (Write-ListRows @() $null) }
+  $inst = @(Get-InstalledNames | ForEach-Object { @{ n = $_.n; v = $_.v; k = (ConvertTo-Norm $_.n) } } | Where-Object { $_.k.Length -ge 4 })
+  $rows = @()
+  foreach ($f in Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.exe', '.msi' } | Sort-Object Length -Descending) {
+    $hit = $null
+    foreach ($c in @(Get-InstallerNames $f)) { $ck = ConvertTo-Norm $c; $hit = $inst | Where-Object { $_.k.Contains($ck) -or $ck.Contains($_.k) } | Select-Object -First 1; if ($hit) { break } }
+    $old = $f.LastWriteTime -lt (Get-Date).AddDays(-30)
+    if (-not $hit -and -not $old) { continue }
+    # "already used" needs the installed version to be the same or newer than the installer's; a newer installer is not used yet.
+    $fv = Get-Ver $(if ($f.Extension -eq '.exe') { try { [Diagnostics.FileVersionInfo]::GetVersionInfo($f.FullName).ProductVersion } catch { } }); if (-not $fv) { $fv = Get-Ver $f.BaseName }
+    $iv = if ($hit) { Get-Ver $hit.v }
+    $used = $hit -and $fv -and $iv -and $fv -le $iv
+    $why = if ($used) { (T 'D\u00e9j\u00e0 install\u00e9 : ' 'Already installed: ') + $hit.n + ' ' + $hit.v }
+      elseif ($hit -and $fv -and $iv) { (T 'Plus r\u00e9cent que l''install\u00e9 : ' 'Newer than the installed ') + $hit.n + ' ' + $hit.v }
+      elseif ($hit) { (T 'Nom reconnu (' 'Name matches (') + $hit.n + (T ') mais version non v\u00e9rifiable' ') but version cannot be checked') }
+      else { T 'Plus de 30 jours, pas reconnu comme install\u00e9' 'Older than 30 days, not recognised as installed' }
+    $rows += @{ key = $f.FullName; label = $f.Name; sub = "$(Get-Gb $f.Length) $Dot $why"; checked = [bool]$used }
+  }
+  Write-ListRows $rows (T 'Reconnu par le nom et la version : v\u00e9rifie chaque ligne. Coch\u00e9 = d\u00e9j\u00e0 install\u00e9 (version \u00e9gale ou plus r\u00e9cente).' 'Matched by name and version: check each line. Ticked = already installed (same or newer version).')
+}
+
+# ----- Empty folders (user profile, 6 levels deep; never AppData, .git, OneDrive...) -----
+function Get-EmptyRows {
+  Use-Cm
+  Write-ListRows @([Cm]::Empty($env:USERPROFILE, 6, $ProjSkip) | Sort-Object | ForEach-Object { @{ key = $_; label = $_.Substring($env:USERPROFILE.Length + 1); sub = $_; checked = $true } }) $null
+}
+
+# ----- Full uninstaller -----
+$AppBlockRe = '(?i)microsoft|windows|driver|chipset|firmware|\.net|visual c\+\+|webview2|directx|realtek|intel\(r\)|nvidia (graphics|hd audio|physx)|vulkan|\bKB\d{6,}'
+$UninstallRe = '(?i)^HK(LM|CU):\\SOFTWARE\\(WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Uninstall\\[^\\]+$'
+function Get-UninstallCmd($K) { $q = [string]$K.GetValue('QuietUninstallString'); if ($q) { $q } else { [string]$K.GetValue('UninstallString') } }
+# A program the uninstaller may offer: named, has an uninstall command, not a component/update, not Microsoft/Windows/driver/security.
+function Test-AppListed($K) {
+  $n = [string]$K.GetValue('DisplayName'); $pub = [string]$K.GetValue('Publisher')
+  if (-not $n -or -not (Get-UninstallCmd $K)) { return $false }
+  if ($K.GetValue('SystemComponent') -eq 1 -or $K.GetValue('ParentKeyName') -or [string]$K.GetValue('ReleaseType') -in 'Update', 'Hotfix', 'Security Update', 'Service Pack') { return $false }
+  -not ("$n $pub" -match $AppBlockRe) -and -not (Test-Critical (Get-ExePath (Get-UninstallCmd $K)) "$n $pub")
+}
+function Get-AppRows {
+  $rows = foreach ($root in $RegRoots.Uninstall) {
+    if (-not (Test-Path -LiteralPath $root)) { continue }
+    foreach ($k in Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue) {
+      if (-not (Test-AppListed $k)) { continue }
+      $sz = [int64]$k.GetValue('EstimatedSize')
+      $sub = (@([string]$k.GetValue('Publisher'), [string]$k.GetValue('DisplayVersion'), $(if ($sz) { Get-Gb ($sz * 1KB) })) | Where-Object { $_ }) -join " $Dot "
+      @{ key = "uninstall`t$root\$($k.PSChildName)"; label = [string]$k.GetValue('DisplayName'); sub = $sub; checked = $false }
+    }
+  }
+  Write-ListRows @($rows | Sort-Object { $_.label.ToLower() }) $null
+}
+function Split-Command([string]$C) {
+  $c = [Environment]::ExpandEnvironmentVariables($C.Trim())
+  if ($c -match '^"([^"]+)"\s*(.*)$') { $e, $a = $matches[1], $matches[2] }
+  elseif ($c -match '^(?i)(msiexec(\.exe)?)\s+(.*)$') { $e, $a = $matches[1], $matches[3] }
+  elseif ($c -match '^(.+?\.(exe|bat|cmd|com))\s*(.*)$') { $e, $a = $matches[1], $matches[3] }
+  else { $e, $a = $c, '' }
+  if ($e -match 'msiexec') { $a = $a -replace '(?i)/I(\{)', '/X$1' } # "modify" entries become "remove"
+  @($e, $a)
+}
+$UninstalledMemo = "$AppDir\uninstalled.json"
+function Read-Memo { try { @(Get-Content -Raw -LiteralPath $UninstalledMemo -ErrorAction Stop | ConvertFrom-Json) } catch { @() } }
+# apply: run each program's own uninstaller (its window may show), wait, remember what to look for afterwards.
+function Remove-AppsPicked {
+  $memo = @(Read-Memo)
+  $r = Invoke-Each (Get-PickedKeys) { param($k)
+    $f = $k -split "`t", 2
+    if ($f[0] -ne 'uninstall' -or $f[1] -notmatch $UninstallRe) { throw 'key not allowed' }
+    $key = Get-Item -LiteralPath $f[1] -ErrorAction Stop
+    if (-not (Test-AppListed $key)) { throw 'protected or not removable here' }
+    # read now: the key is gone once the uninstaller has run
+    $name = [string]$key.GetValue('DisplayName')
+    $rec = [pscustomobject]@{ name = $name; publisher = [string]$key.GetValue('Publisher'); loc = ([string]$key.GetValue('InstallLocation')).Trim('"', ' ').TrimEnd('\'); key = $f[1] }
+    $e, $a = Split-Command (Get-UninstallCmd $key)
+    if ($e -match '^[A-Za-z]:\\' -and -not (Test-Path -LiteralPath $e)) { throw "uninstaller not found: $e" }
+    Invoke-Row "uninstall ${name}: $e $a" {
+      $sp = @{ FilePath = $e; PassThru = $true }; if ($a.Trim()) { $sp.ArgumentList = $a }
+      $p = Start-Process @sp; [void]$p.Handle; $p.WaitForExit()
+      for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $f[1]); $i++) { Start-Sleep -Seconds 1 } # some uninstallers hand over to another process
+      if ($p.ExitCode -notin 0, 3010, 1641 -and (Test-Path -LiteralPath $f[1])) { throw "uninstaller exit code $($p.ExitCode)" }
+    }
+    $script:Memo += $rec
+  }
+  if ($script:Memo) { Invoke-Change 'remember the uninstalled programs' { New-Item -ItemType Directory -Force -Path $AppDir | Out-Null; ConvertTo-Json -InputObject @(($memo + $script:Memo) | Select-Object -Last 30) -Compress | Set-Content -LiteralPath $UninstalledMemo -Encoding UTF8 } }
+  Write-Each $r
+}
+# A folder the leftovers step may send to the Recycle Bin: absolute, not a system/profile/Program Files folder (or one that holds them), not security software.
+function Test-LeftoverDir([string]$P) {
+  if ($P -notmatch '^[A-Za-z]:\\[^\\]+\\[^\\]' -or -not (Test-Path -LiteralPath $P -PathType Container) -or $P -match '\.\.') { return $false }
+  $p = $P.TrimEnd('\')
+  $prot = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, "$env:SystemDrive\Users") | Where-Object { $_ }
+  if ($prot | Where-Object { $_ -ieq $p -or $_.StartsWith("$p\", 'OrdinalIgnoreCase') }) { return $false }
+  -not $p.StartsWith("$env:SystemRoot\", 'OrdinalIgnoreCase') -and -not (Test-Critical $p '')
+}
+# What a removed program left: its install folder, a dead Uninstall key, and %APPDATA%/%LOCALAPPDATA% folders named exactly like it (the publisher's folder is offered unchecked).
+function Get-LeftoverRows {
+  $memo = @(Read-Memo)
+  if (-not $memo.Count) { return (Write-Hidden) }
+  Use-Cm
+  $skipNames = 'microsoft', 'windows', 'temp', 'packages', 'programs', 'publishers', 'history', 'crashdumps', 'virtualstore', 'd3dscache', 'comms'
+  $rows = @(); $seen = @{}
+  foreach ($m in $memo) {
+    $key = if ($m.key -match $UninstallRe) { Get-Item -LiteralPath $m.key -ErrorAction SilentlyContinue }
+    if ($key -and -not (Test-Missing (Get-ExePath (Get-UninstallCmd $key)))) { continue } # still installed (uninstall cancelled or unfinished)
+    $add = { param($k, $label, $sub, $chk) if (-not $seen[$k]) { $seen[$k] = $true; $script:LeftRows += @{ key = $k; label = $label; sub = $sub; checked = $chk } } }
+    $script:LeftRows = @()
+    if ($key) { & $add "uninstall`t$($m.key)" "$($m.name)" (T 'Entr\u00e9e de registre morte (sauvegard\u00e9e en .reg)' 'Dead registry entry (backed up as .reg)') $true }
+    if ($m.loc -and (Test-LeftoverDir $m.loc)) { & $add "dir`t$($m.loc)" $m.loc "$(Get-Gb ([Cm]::Size($m.loc)[0])) $Dot $(T 'Dossier d''installation' 'Install folder')" $true }
+    foreach ($pair in @(@($m.name, $true), @($m.publisher, $false))) {
+      $nm = [string]$pair[0]
+      if ($nm.Length -lt 3 -or $nm -match '[\\/:*?"<>|]' -or $skipNames -contains $nm.ToLower()) { continue }
+      foreach ($root in $env:APPDATA, $env:LOCALAPPDATA) {
+        $d = Join-Path $root $nm
+        if (Test-Path -LiteralPath $d -PathType Container) { & $add "dir`t$d" $d "$(Get-Gb ([Cm]::Size($d)[0])) $Dot $(if ($pair[1]) { T 'Donn\u00e9es du programme' 'Program data' } else { T 'Dossier de l''\u00e9diteur : peut servir \u00e0 d''autres applis' 'Publisher folder: may serve other apps' })" $pair[1] }
+      }
+    }
+    $rows += $script:LeftRows
+  }
+  Write-ListRows $rows (T 'Ce que les programmes d\u00e9sinstall\u00e9s ont laiss\u00e9.' 'What the uninstalled programs left behind.')
+}
+function Remove-LeftoversPicked {
+  Use-Cm; $script:Freed = 0
+  $keys = @(Get-PickedKeys)
+  $r = Invoke-Each @($keys | Where-Object { $_ -like "dir`t*" }) { param($k)
+    $p = ($k -split "`t", 2)[1]
+    if (-not (Test-LeftoverDir $p)) { throw 'folder not allowed' }
+    $sz = [Cm]::Size($p)[0]
+    Invoke-Row "Recycle Bin: $p" { Remove-ToBin $p }
+    $script:Freed += $sz
+  }
+  $reg = @($keys | Where-Object { $_ -like "uninstall`t*" })
+  if ($reg.Count) { $r2 = Remove-RegKeys $reg; $r.moved += $r2.moved; $r.failed += $r2.failed; $r.prev = $r2.prev }
+  $r.bytes = [int64]$script:Freed
+  Write-Each $r
+}
+
+# ----- Restore point (the confirm dialog's checkbox) -----
+function New-RestorePoint {
+  if (-not $DryRun -and -not (Test-Admin)) { [Console]::Error.WriteLine('needs administrator'); exit 1 }
+  $last = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object SequenceNumber -Descending | Select-Object -First 1
+  if ($last -and ((Get-Date) - [Management.ManagementDateTimeConverter]::ToDateTime($last.CreationTime)).TotalHours -lt 24) {
+    return (Write-Json @{ note = T 'Point de restauration non cr\u00e9\u00e9 : Windows n''en accepte qu''un toutes les 24 h (le dernier est r\u00e9cent).' 'Restore point skipped: Windows allows one every 24 h (the last one is recent).' })
+  }
+  Invoke-Change 'Checkpoint-Computer (restore point "Cleanamax")' { Checkpoint-Computer -Description 'Cleanamax' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop }
+  Write-Json @{ note = $(if ($DryRun) { '(dry run)' } else { T 'Point de restauration cr\u00e9\u00e9.' 'Restore point created.' }) }
+}
+
+# apply of the pick lists whose keys are plain paths (installers, empty folders): each goes to the Recycle Bin after a check of its kind. Dry-run aware.
+function Remove-PickedToBin([string]$Kind) {
+  Use-Cm; $script:Freed = 0
+  $r = Invoke-Each (Get-PickedKeys) { param($k)
+    $isDir = Test-Path -LiteralPath $k -PathType Container
+    if ($Kind -eq 'installer' -and ($k -notlike "$env:USERPROFILE\Downloads\*" -or $k -notmatch '(?i)\.(exe|msi)$' -or $isDir)) { throw 'not an installer of your Downloads folder' }
+    if ($Kind -eq 'empty' -and (-not $isDir -or -not $k.StartsWith("$env:USERPROFILE\", 'OrdinalIgnoreCase') -or [Cm]::Size($k)[1] -ne 0)) { throw 'not an empty folder of your profile' }
+    $sz = if ($isDir) { 0 } else { (Get-Item -LiteralPath $k).Length }
+    Invoke-Row "Recycle Bin: $k" { Remove-ToBin $k }
+    $script:Freed += $sz
+  }
+  $r.bytes = [int64]$script:Freed
+  Write-Each $r
+}

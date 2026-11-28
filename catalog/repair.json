@@ -102,6 +102,25 @@
         "fr": "Une mise à jour d'appli ne s'annule pas ({names}).",
         "en": "An app update cannot be undone ({names})."
       }
+    },
+    {
+      "id": "restore-point",
+      "title": {
+        "fr": "Point de restauration",
+        "en": "Restore point"
+      },
+      "desc": {
+        "fr": "Créé avant d'appliquer, si tu coches la case",
+        "en": "Created before applying, if you tick the box"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "internal": true,
+      "apply": "New-RestorePoint"
     }
   ]
 }

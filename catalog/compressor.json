@@ -18,89 +18,24 @@
   },
   "items": [
     {
-      "id": "ffmpeg-download",
-      "title": {
-        "fr": "Télécharger ffmpeg",
-        "en": "Download ffmpeg"
-      },
-      "desc": {
-        "fr": "Seulement à la première utilisation",
-        "en": "Only the first time you need it"
-      },
-      "kind": "action",
-      "group": "tools",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
-    },
-    {
-      "id": "video-compress",
-      "title": {
-        "fr": "Compresser les vidéos",
-        "en": "Compress videos"
-      },
-      "desc": {
-        "fr": "AV1 si la carte l'encode, sinon HEVC, même .mp4. Original à la Corbeille après vérification",
-        "en": "AV1 if the GPU encodes it, else HEVC, same .mp4. Original goes to Recycle Bin after a check"
-      },
-      "kind": "clean",
-      "group": "tools",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": true
-    },
-    {
-      "id": "images-lossless",
-      "title": {
-        "fr": "Images sans perte",
-        "en": "Lossless images"
-      },
-      "desc": {
-        "fr": "Même format, aucune perte de qualité",
-        "en": "Same format, no quality loss"
-      },
-      "kind": "clean",
-      "group": "tools",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": true
-    },
-    {
       "id": "hevc-compatible",
       "title": {
         "fr": "HEVC « compatible partout »",
         "en": "HEVC \"plays everywhere\""
       },
       "desc": {
-        "fr": "Un peu plus lourd, lisible sur tous les appareils",
-        "en": "Slightly bigger, plays on every device"
+        "fr": "Force HEVC au lieu d'AV1 : un peu plus lourd, lisible sur presque tous les appareils",
+        "en": "Forces HEVC instead of AV1: slightly bigger, plays on almost every device"
       },
       "kind": "toggle",
       "group": "optional",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
-    },
-    {
-      "id": "audio-flac",
-      "title": {
-        "fr": "WAV vers FLAC",
-        "en": "WAV to FLAC"
-      },
-      "desc": {
-        "fr": "Sans perte, à activer toi-même",
-        "en": "Lossless, opt-in"
-      },
-      "kind": "toggle",
-      "group": "optional",
-      "risk": "safe",
-      "recommended": false,
-      "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Setting 'hevc-compatible'",
+      "apply": "Set-Setting 'hevc-compatible' $true",
+      "undo": "Set-Setting 'hevc-compatible' $false"
     },
     {
       "id": "shutdown-when-done",
@@ -109,15 +44,99 @@
         "en": "Shut down when finished"
       },
       "desc": {
-        "fr": "Pour les longues compressions de nuit",
-        "en": "For long overnight jobs"
+        "fr": "Après la compression des vidéos, avec 60 s pour annuler. Se remet à zéro après usage",
+        "en": "After the video compression, with 60 s to cancel. Resets itself after use"
       },
       "kind": "toggle",
       "group": "optional",
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Setting 'shutdown-when-done'",
+      "apply": "Set-Setting 'shutdown-when-done' $true",
+      "undo": "Set-Setting 'shutdown-when-done' $false"
+    },
+    {
+      "id": "shutdown-cancel",
+      "title": {
+        "fr": "Annuler l'extinction",
+        "en": "Cancel shutdown"
+      },
+      "desc": {
+        "fr": "Si le PC va s'éteindre dans les 60 s, l'arrête",
+        "en": "If the PC is about to shut down within 60 s, stops it"
+      },
+      "kind": "action",
+      "group": "optional",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "apply": "Stop-Shutdown"
+    },
+    {
+      "id": "ffmpeg-download",
+      "title": {
+        "fr": "Télécharger ffmpeg (~120 Mo)",
+        "en": "Download ffmpeg (~120 MB)"
+      },
+      "desc": {
+        "fr": "Build officiel fixé (gyan.dev, version 9.1), SHA-256 vérifié avant d'ouvrir. Seulement si ffmpeg manque",
+        "en": "Pinned official build (gyan.dev, version 9.1), SHA-256 checked before extracting. Only when ffmpeg is missing"
+      },
+      "kind": "action",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "detect": "Write-FfmpegState",
+      "apply": "Install-Ffmpeg"
+    },
+    {
+      "id": "audio-flac",
+      "title": {
+        "fr": "WAV vers FLAC",
+        "en": "WAV to FLAC"
+      },
+      "desc": {
+        "fr": "Sans perte, tout est décoché : à toi de choisir. L'original va à la Corbeille après vérification",
+        "en": "Lossless, everything starts unchecked: you choose. The original goes to the Recycle Bin after a check"
+      },
+      "kind": "list",
+      "group": "optional",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "check",
+      "bin": true,
+      "freed": true,
+      "detect": "Get-WavRows",
+      "apply": "Compress-Picked 'audio'"
+    },
+    {
+      "id": "video-compress",
+      "title": {
+        "fr": "Compresser les vidéos",
+        "en": "Compress videos"
+      },
+      "desc": {
+        "fr": "AV1 si la carte l'encode, sinon HEVC, même format, audio copié. L'original va à la Corbeille seulement si le nouveau fichier est lisible et au moins 10 % plus léger",
+        "en": "AV1 if the GPU encodes it, else HEVC, same format, audio copied. The original goes to the Recycle Bin only if the new file plays and is at least 10 % smaller"
+      },
+      "kind": "list",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "check",
+      "bin": true,
+      "freed": true,
+      "detect": "Get-VideoRows",
+      "apply": "Compress-Picked 'video'"
     }
   ]
 }
