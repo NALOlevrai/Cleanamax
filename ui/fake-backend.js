@@ -1,10 +1,14 @@
 // Browser-preview backend: sample detect results, nothing touches the system.
+const DRIVES = [
+  { letter: 'C:', label: 'Windows', free: 71.8e9, total: 510.8e9, type: 'SSD' },
+  { letter: 'D:', label: 'Games', free: 464.7e9, total: 1000.2e9, type: 'HDD' },
+];
 const SAMPLES = {
   'temp-user': { bytes: 612e6, count: 4210 },
   'game-mode': { state: true },
   'game-bar': { state: false },
-  'disk-free': { bytes: 218e9, ok: true },
-  'home-free-space': { bytes: 218e9, ok: true },
+  'disk-free': { drives: DRIVES, ok: true },
+  'home-free-space': { drives: DRIVES, ok: true },
   'ram-speed': { text: '3200 / 3600 MT/s', ok: false },
 };
 const toggles = {};

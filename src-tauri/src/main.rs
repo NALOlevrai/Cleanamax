@@ -20,7 +20,8 @@ async fn run_ps(script: String) -> Result<PsResult, String> {
             .creation_flags(NO_WINDOW)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .spawn().map_err(|e| e.to_string())?;
-        let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n{script}\nexit $LASTEXITCODE\n");
+        // $Drives = roots of every fixed disk (C:\, D:\...): scripts use it, never a hardcoded C:.
+        let src = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8\n$Drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {{ $_.DeviceID + '\\' }})\n{script}\nexit $LASTEXITCODE\n");
         child.stdin.take().ok_or("no stdin")?.write_all(src.as_bytes()).map_err(|e| e.to_string())?;
         let out = child.wait_with_output().map_err(|e| e.to_string())?;
         Ok(PsResult {

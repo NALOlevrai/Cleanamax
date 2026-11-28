@@ -123,9 +123,15 @@ function toast(msg, undoFn) {
 // ---------- rendering ----------
 const svg = (inner) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 
+// Fixed drives, from any detect result that returns {drives:[{letter,label,free,total,type}]}.
+const drives = () => Object.values(st.res).find((r) => r.drives)?.drives ?? [];
+const driveLine = (d) => `${d.letter} ${d.label || ''} · ${fmt(d.free)} / ${fmt(d.total)}${d.type ? ` · ${d.type}` : ''}`;
+const diskWidget = () => drives().map((d) => `<div class="disk"><div><span>${esc(d.letter)} ${esc(d.label || '')}${d.type ? ` · ${d.type}` : ''}</span><span>${fmt(d.free)}</span></div><div class="meter"><i style="width:${d.total ? Math.round(100 - (d.free / d.total) * 100) : 0}%"></i></div></div>`).join('');
+
 function value(i) {
   const r = st.res[i.id];
   if (!r) return '';
+  if (r.drives) return `<div class="drives">${r.drives.map((d) => `<div>${esc(driveLine(d))}</div>`).join('')}</div>`;
   const txt = r.text ?? (r.bytes != null ? fmt(r.bytes) : '');
   const cls = r.ok === true ? ' ok' : r.ok === false ? ' warn' : '';
   return txt ? `<span class="val${cls}">${esc(txt)}</span>` : '';
@@ -167,7 +173,7 @@ function homeModules() {
 function render() {
   const m = st.byId[st.cur];
   const list = $('list').scrollTop;
-  $('side').innerHTML = st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('');
+  $('side').innerHTML = st.mods.map((x) => `<button class="nav${x.id === st.cur ? ' on' : ''}" data-nav="${x.id}">${svg(x.icon)}${esc(L(x.title))}</button>`).join('') + diskWidget();
   $('head').innerHTML = `<h1>${esc(L(m.title))}</h1>${st.cur === 'home' ? `<p>${t('homeSub')}</p>` : ''}${backend.preview ? `<p>${t('preview')}</p>` : ''}`;
   $('list').innerHTML = groups(m) + (st.cur === 'home' ? homeModules() : '');
   $('list').scrollTop = list;

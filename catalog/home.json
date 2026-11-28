@@ -16,12 +16,12 @@
     {
       "id": "home-free-space",
       "title": {
-        "fr": "Espace libre sur C:",
-        "en": "Free space on C:"
+        "fr": "Espace libre par disque",
+        "en": "Free space per drive"
       },
       "desc": {
-        "fr": "Alerte sous 10 %",
-        "en": "Warns under 10%"
+        "fr": "Tous les disques fixes. Alerte sous 10 %",
+        "en": "Every fixed drive. Warns under 10%"
       },
       "kind": "check",
       "group": "summary",
@@ -29,7 +29,7 @@
       "recommended": false,
       "reboot": false,
       "default": false,
-      "detect": "$d=Get-PSDrive C; @{bytes=[int64]$d.Free; ok=(($d.Free/($d.Used+$d.Free)) -gt 0.1)} | ConvertTo-Json -Compress"
+      "detect": "$drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $l=$_.DeviceID.Substring(0,1); $m=try{(Get-Partition -DriveLetter $l -ErrorAction Stop | Get-Disk | Get-PhysicalDisk -ErrorAction Stop).MediaType}catch{$null}; @{letter=$_.DeviceID; label=$_.VolumeName; free=[int64]$_.FreeSpace; total=[int64]$_.Size; type=$(if($m -eq 'SSD'){'SSD'}elseif($m -eq 'HDD'){'HDD'}else{''})} }); @{drives=$drives; ok=(@($drives | Where-Object { $_.total -gt 0 -and ($_.free/$_.total) -lt 0.1 }).Count -eq 0)} | ConvertTo-Json -Compress -Depth 4"
     },
     {
       "id": "freed-total",

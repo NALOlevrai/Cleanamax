@@ -39,6 +39,8 @@ Fields: `id` (unique, kebab-case), `title` and `desc` (fr + en; `desc` is the gr
 | `action` | "Run" button | `apply` (or `url` to open an https link) |
 | `info` | plain text | nothing |
 
+Never hardcode `C:`. Every script gets `$Drives` (roots of all fixed disks, e.g. `C:\`, `D:\`): loop over it to scan or clean any drive. A `detect` may return `{"drives":[{"letter","label","free","total","type"}]}` (see `disk-free`): the row and the sidebar widget then list every drive.
+
 An item without the scripts its kind needs shows as "soon" and is disabled. `default` is the starting position before the first analysis; after "Analyser", toggles show the real Windows state.
 
 Full example (a working toggle):
