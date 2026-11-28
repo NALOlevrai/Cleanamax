@@ -3,10 +3,12 @@ const DRIVES = [
   { letter: 'C:', label: 'Windows', free: 71.8e9, total: 510.8e9, type: 'SSD' },
   { letter: 'D:', label: 'Games', free: 464.7e9, total: 1000.2e9, type: 'HDD' },
 ];
+const DRIVES_MAP = [{ path: 'C:\\' }, { path: 'D:\\' }];
 const SAMPLES = {
   'temp-user': { bytes: 612e6, count: 4210 },
   'game-mode': { state: true },
   'game-bar': { state: false },
+  'disk-map': { rows: [{ path: 'C:\\', bytes: 439e9, label: 'C: Windows', lvl: 0, drill: true }, { path: 'D:\\', bytes: 535e9, label: 'D: Games', lvl: 0, drill: true }] },
   'disk-free': { drives: DRIVES, ok: true },
   'home-free-space': { drives: DRIVES, ok: true },
   'big-folders': { rows: [{ path: 'D:\\Programmes', bytes: 464e9 }, { path: 'C:\\Users\\you\\AppData', bytes: 131e9 }], bytes: 595e9, count: 2 },
@@ -33,6 +35,18 @@ const SAMPLES = {
   'reg-dead-shortcuts': { rows: [{ key: 'C:/Users/you/Desktop/Old.lnk', label: 'Old', sub: 'Target missing: D:/gone.exe', checked: true }] },
   'refresh-rate': { state: false, note: 'DISPLAY1 60/144 Hz' },
 };
+// Disk map: the drives, then a made-up map for any folder asked (levels 1 and 2 like the real script).
+const MAPROWS = (root) => {
+  const g = (label, gb, kids) => [{ path: root + label, bytes: gb * 1e9, label, lvl: 1, drill: true }, ...kids.map(([k, b]) => ({ path: root + label + '\\' + k, bytes: b * 1e9, label: k, lvl: 2, p: 0, drill: true }))];
+  const rows = [], add = (label, gb, kids) => { const at = rows.length; for (const r of g(label, gb, kids)) rows.push(r.lvl === 2 ? { ...r, p: at } : r); };
+  add('Programmes', 465, [['Steam', 210], ['Unity', 120], ['Blender', 60], ['Godot', 40]]);
+  add('Users', 180, [['AppData', 131], ['Documents', 30], ['Downloads', 19]]);
+  add('Windows', 38, [['WinSxS', 14], ['System32', 12], ['Installer', 8]]);
+  add('Videos', 31, [['OBS', 25], ['Export', 6]]);
+  add('ProgramData', 12, []); add('Temp', 3, []);
+  rows.push({ path: root, bytes: 2e9, label: '(fichiers ici)', lvl: 1, drill: false });
+  return { root, bytes: rows.filter((r) => r.lvl === 1).reduce((s, r) => s + r.bytes, 0), rows };
+};
 const toggles = {};
 const log = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,6 +58,7 @@ export const fake = {
   catalog: () => fetch('/__catalog').then((r) => r.json()),
   async run(item, field, rows) {
     await sleep(250);
+    if (field === 'detect' && item.drill && rows) { await sleep(600); return ok(MAPROWS(rows[0] === 0 ? DRIVES_MAP[rows[1]].path : 'D:\\Programmes\\')); }
     if (field === 'detect') return ok(item.id in toggles ? { state: toggles[item.id] } : SAMPLES[item.id]);
     if (item.kind === 'toggle') toggles[item.id] = field === 'apply';
     return ok(rows ? { moved: rows.length, failed: [] } : {});

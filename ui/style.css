@@ -95,3 +95,20 @@ dialog ul ul { margin: 2px 0 6px; max-height: 90px; font-size: 12px; color: var(
 .nav.small.on { color: var(--text); }
 #bar[hidden] { display: none; }
 dialog .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.btns.wrap { flex-wrap: wrap; }
+.lrow > .btn { flex: none; }
+.mapwrap { padding: 8px 14px 14px 28px; background: var(--bg); }
+.treemap { position: relative; width: 100%; aspect-ratio: 1000 / 560; border-radius: 8px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
+.tm { position: absolute; box-sizing: border-box; margin: 0; padding: 2px 5px; border: 1px solid var(--panel); border-radius: 4px; overflow: hidden; display: flex; flex-direction: column; align-items: flex-start; text-align: left; color: var(--text); font-size: 11px; line-height: 1.25; background: color-mix(in srgb, var(--h) 26%, var(--panel)); }
+.tm.grp { background: color-mix(in srgb, var(--h) 50%, var(--panel)); }
+button.tm:hover { background: color-mix(in srgb, var(--h) 60%, var(--panel)); z-index: 1; }
+.tm.flat { cursor: default; opacity: .6; }
+.tm b { max-width: 100%; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm i { max-width: 100%; font-style: normal; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k0 { --h: var(--accent); }
+.k1 { --h: var(--okFg); }
+.k2 { --h: var(--warnFg); }
+.k3 { --h: color-mix(in srgb, var(--accent) 55%, var(--okFg)); }
+.k4 { --h: color-mix(in srgb, var(--accent) 55%, var(--warnFg)); }
+.k5 { --h: color-mix(in srgb, var(--okFg) 50%, var(--warnFg)); }
+.tm.grp { flex-direction: row; gap: 6px; align-items: flex-start; line-height: 1.1; padding-top: 1px; }

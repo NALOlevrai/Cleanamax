@@ -7,7 +7,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const KINDS = ['toggle', 'clean', 'check', 'action', 'info', 'list'];
 const RISKS = ['safe', 'check', 'project'];
 const BOOLS = ['recommended', 'reboot', 'default'];
-const OPTIONAL_BOOLS = ['bin', 'freed', 'internal', 'slow']; // bin: apply sends to the Recycle Bin (no "permanent" warning); freed: apply prints {bytes} for the Home counter; internal: never shown (called by the app itself)
+const OPTIONAL_BOOLS = ['bin', 'freed', 'internal', 'slow', 'drill']; // drill: a read-only list drawn as a clickable map (detect takes [level,row] to open a folder); bin: apply sends to the Recycle Bin (no "permanent" warning); freed: apply prints {bytes} for the Home counter; internal: never shown (called by the app itself)
 const OPTIONAL_NUMS = ['timeout']; // seconds Rust lets a script run before killing it (default 120; 600 for slow, clean and list items)
 const SCRIPTS = ['detect', 'apply', 'undo'];
 const errors = [];
@@ -47,6 +47,7 @@ for (const f of files) {
     for (const s of SCRIPTS) if (s in i && (typeof i[s] !== 'string' || !i[s].trim())) err(w, `"${s}" must be a non-empty PowerShell string (or removed)`);
     if (i.kind === 'list' && !i.detect) err(w, 'a list needs "detect" returning {"rows":[{"path","bytes"}]}');
     if (i.kind === 'list' && i.apply && !i.pick) err(w, 'a list without "pick" is read-only: remove "apply"');
+    if (i.drill && (i.kind !== 'list' || i.pick || i.apply)) err(w, '"drill" is for a read-only list (no "pick", no "apply")');
     if ('pick' in i && (i.kind !== 'list' || !['switch', 'check'].includes(i.pick) || !i.apply)) err(w, '"pick" (switch | check) is for lists with an "apply"');
     if (i.pick === 'switch' && !i.undo) err(w, 'a "switch" list needs "undo" (turning a row back on)');
     if (i.then && !ids.has(i.then) && !m.items.some((x) => x.id === i.then)) err(w, `"then" must name an item of this module (${i.then})`);

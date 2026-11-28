@@ -1,7 +1,7 @@
 // Run one catalog script the way main.rs does and print its output and time.
 // Usage: node tools/run-item.mjs <item-id> [detect|apply|undo] [--dry] [--only=<text>] [--keys=<key>|<key>...]
 // Items with "pick" (rows): --only picks the rows whose key contains <text> (apply needs it unless --dry; undo without it works from the saved prev, like the toast).
-// --keys: pick exactly these keys (separated by |), skipping detect: for tests on dummy files or folders that detect would not list. Real run: apply really changes your PC. --dry: apply/undo only print what they would change ("[dry] ..." on stderr), nothing is written.
+// --keys: pick exactly these keys (separated by |), skipping detect (disk map: the folder to open): for tests on dummy files or folders that detect would not list. Real run: apply really changes your PC. --dry: apply/undo only print what they would change ("[dry] ..." on stderr), nothing is written.
 // What an apply replaced ({"prev":...}) is kept in the temp folder so a later undo restores it, like the app's journal does. Items with "bin": true apply only to what a detect found just before (like the app).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +28,9 @@ const run = (script, hex = '') => spawnSync('powershell', ['-NoProfile', '-NonIn
 let hex = '';
 if (action === 'undo' && fs.existsSync(prevFile)) hex = `$PrevHex='${Buffer.from(fs.readFileSync(prevFile, 'utf8')).toString('hex')}'
 `;
-if (item.pick && action !== 'detect' && keysArg !== undefined) {
+if (item.drill && action === 'detect' && keysArg !== undefined) {
+  hex += `$AnalysedHex='${Buffer.from(keysArg).toString('hex')}'\n`; // disk map: open this folder, like a click on one of its rectangles
+} else if (item.pick && action !== 'detect' && keysArg !== undefined) {
   hex += `$AnalysedHex='${Buffer.from(keysArg.split('|').join('\n')).toString('hex')}'\n`;
   console.error(`${action} on ${keysArg.split('|').length} given key(s)`);
 } else if (item.pick && action !== 'detect' && (only !== undefined || action === 'apply')) {

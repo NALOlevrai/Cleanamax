@@ -47,15 +47,17 @@
         "en": "Windows temporary files"
       },
       "desc": {
-        "fr": "Dossier Windows\\Temp (droits administrateur)",
-        "en": "Windows\\Temp folder (needs administrator rights)"
+        "fr": "Dossier Windows\\Temp, même règle que les temporaires utilisateur (rien d'écrit depuis 24 h). Supprimé pour de bon ; droits administrateur",
+        "en": "Windows\\Temp folder, same rule as user temp files (nothing written for 24 h). Deleted for good; needs administrator rights"
       },
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "Invoke-TempClean $false \"$env:windir\\Temp\"",
+      "apply": "Invoke-TempClean $true \"$env:windir\\Temp\""
     },
     {
       "id": "wu-cache",
@@ -64,15 +66,17 @@
         "en": "Windows Update cache"
       },
       "desc": {
-        "fr": "Anciens téléchargements de mises à jour",
-        "en": "Old update downloads"
+        "fr": "Téléchargements de mises à jour vieux de plus de 24 h. Windows Update est arrêté puis relancé pendant le nettoyage. Supprimé pour de bon",
+        "en": "Update downloads older than 24 h. Windows Update is stopped and restarted around the cleanup. Deleted for good"
       },
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "Invoke-WuClean $false",
+      "apply": "Invoke-WuClean $true"
     },
     {
       "id": "thumbnails",
@@ -81,15 +85,17 @@
         "en": "Thumbnails"
       },
       "desc": {
-        "fr": "Windows les recrée toutes seules",
-        "en": "Windows rebuilds them by itself"
+        "fr": "Fichiers thumbcache de l'Explorateur : ceux qu'il utilise en ce moment sont laissés. Windows les recrée. Supprimé pour de bon",
+        "en": "Explorer thumbcache files: the ones it is using right now are left alone. Windows rebuilds them. Deleted for good"
       },
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "Invoke-FileClean (Get-ThumbFiles) $false",
+      "apply": "Invoke-FileClean (Get-ThumbFiles) $true"
     },
     {
       "id": "browser-caches",
@@ -98,15 +104,18 @@
         "en": "Browser caches"
       },
       "desc": {
-        "fr": "Sans toucher aux mots de passe ni aux sessions",
-        "en": "Passwords and sessions are not touched"
+        "fr": "Chrome, Edge, Brave, Opera, Firefox : caches seulement, jamais les mots de passe ni les sessions. Un navigateur ouvert est ignoré. Va à la corbeille",
+        "en": "Chrome, Edge, Brave, Opera, Firefox: caches only, never passwords or sessions. A running browser is skipped. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "Write-Stats (Get-BrowserPaths 'cache')",
+      "apply": "Remove-AllToBin",
+      "bin": true
     },
     {
       "id": "gpu-shader-caches",
@@ -135,15 +144,36 @@
         "en": "Crash dumps"
       },
       "desc": {
-        "fr": "Fichiers d'erreurs et vidages mémoire",
-        "en": "Error reports and memory dumps"
+        "fr": "CrashDumps, Minidump, MEMORY.DMP et rapports d'erreurs Windows (WER). Supprimé pour de bon",
+        "en": "CrashDumps, Minidump, MEMORY.DMP and Windows Error Reporting files. Deleted for good"
       },
       "kind": "clean",
       "group": "safe",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": true
+      "default": true,
+      "detect": "Invoke-FileClean (Get-CrashFiles) $false $CrashRoots",
+      "apply": "Invoke-FileClean (Get-CrashFiles) $true $CrashRoots"
+    },
+    {
+      "id": "windows-logs",
+      "title": {
+        "fr": "Anciens journaux Windows",
+        "en": "Old Windows logs"
+      },
+      "desc": {
+        "fr": "Journaux CBS, DISM et d'installation (Panther) de plus de 7 jours ; les fichiers utilisés sont laissés. Supprimé pour de bon",
+        "en": "CBS, DISM and setup (Panther) logs older than 7 days; files in use are left alone. Deleted for good"
+      },
+      "kind": "clean",
+      "group": "safe",
+      "risk": "safe",
+      "recommended": true,
+      "reboot": false,
+      "default": true,
+      "detect": "Invoke-FileClean (Get-WinLogFiles) $false",
+      "apply": "Invoke-FileClean (Get-WinLogFiles) $true"
     },
     {
       "id": "recycle-bin",
@@ -160,7 +190,13 @@
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": true
+      "default": false,
+      "detect": "Invoke-BinClean $false",
+      "apply": "Invoke-BinClean $true",
+      "irreversible": {
+        "fr": "La Corbeille est vidée pour de bon : tu ne pourras plus rien y restaurer ({names}).",
+        "en": "The Recycle Bin is emptied for good: you will not be able to restore anything from it ({names})."
+      }
     },
     {
       "id": "dns-flush",
@@ -177,7 +213,8 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": false
+      "default": false,
+      "apply": "Invoke-Tool 'ipconfig.exe' @('/flushdns')"
     },
     {
       "id": "restore-point-cap",
@@ -186,15 +223,18 @@
         "en": "Cap restore point size"
       },
       "desc": {
-        "fr": "Plafonne l'espace pris par les points de restauration",
-        "en": "Limits the space restore points can take"
+        "fr": "Plafonne à 5 % du disque système l'espace des points de restauration (l'annulation remet l'ancien plafond)",
+        "en": "Caps restore points at 5 % of the system drive (undo puts the old cap back)"
       },
       "kind": "toggle",
       "group": "safe",
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-ShadowCap",
+      "apply": "Invoke-ShadowCapApply",
+      "undo": "Invoke-ShadowCapUndo"
     },
     {
       "id": "storage-sense",
@@ -211,7 +251,10 @@
       "risk": "safe",
       "recommended": true,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Json @{ state = (Test-Regs @($StorageSense, '01', 1, 'DWord')) }",
+      "apply": "Set-Regs @($StorageSense, '01', 1, 'DWord')",
+      "undo": "Restore-Regs @($StorageSense, '01', 0, 'DWord')"
     },
     {
       "id": "cleanmgr",
@@ -228,7 +271,8 @@
       "risk": "safe",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "apply": "Invoke-Change 'cleanmgr.exe /d' { Start-Process -FilePath cleanmgr.exe -ArgumentList '/d', $env:SystemDrive }; Write-Json @{ note = T 'Nettoyage de disque ouvert : choisis \"Nettoyer les fichiers syst\\u00e8me\".' 'Disk Cleanup opened: choose \"Clean up system files\".' }"
     },
     {
       "id": "old-app-versions",
@@ -237,15 +281,18 @@
         "en": "Old app versions"
       },
       "desc": {
-        "fr": "Claude et autres : garde seulement la dernière",
-        "en": "Claude and others: keeps only the latest"
+        "fr": "Dossiers app-x.y.z (Discord, Slack...) et versions de Claude Code : garde la plus récente, laisse celle qui tourne. Va à la corbeille",
+        "en": "app-x.y.z folders (Discord, Slack...) and Claude Code versions: keeps the newest, leaves the one in use. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-OldAppVersions)",
+      "apply": "Remove-AllToBin",
+      "bin": true
     },
     {
       "id": "updater-folders",
@@ -314,15 +361,60 @@
         "en": "Game shader caches"
       },
       "desc": {
-        "fr": "Les jeux seront plus lents au premier lancement",
-        "en": "Games load slower the first time"
+        "fr": "Steam (jeux installés), cache DirectX de Windows, AMD : les jeux les recréent, le 1er lancement sera plus lent. Va à la corbeille",
+        "en": "Steam (installed games), Windows DirectX cache, AMD: games rebuild them, the first launch is slower. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-GameShaderCaches)",
+      "apply": "Remove-AllToBin",
+      "bin": true
+    },
+    {
+      "id": "game-leftovers",
+      "title": {
+        "fr": "Restes de jeux désinstallés",
+        "en": "Leftovers of uninstalled games"
+      },
+      "desc": {
+        "fr": "Steam : shadercache, workshop et compatdata des jeux qui ne sont plus installés (toutes les bibliothèques). Epic Games : pas géré. Va à la corbeille",
+        "en": "Steam: shadercache, workshop and compatdata of games no longer installed (every library). Epic Games: not handled. Goes to the Recycle Bin"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "detect": "Write-Stats (Get-GameLeftovers)",
+      "apply": "Remove-AllToBin",
+      "bin": true
+    },
+    {
+      "id": "game-saves",
+      "title": {
+        "fr": "Sauvegardes de jeux désinstallés",
+        "en": "Saves of uninstalled games"
+      },
+      "desc": {
+        "fr": "Sauvegardes de jeu (cloud Steam en local) des jeux qui ne sont plus installés. Rien n'est coché : tu choisis. Va à la corbeille",
+        "en": "Game saves (local Steam Cloud copy) of games no longer installed. Nothing is ticked: you choose. Goes to the Recycle Bin"
+      },
+      "kind": "list",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "check",
+      "bin": true,
+      "freed": true,
+      "detect": "Get-GameSaveRows",
+      "apply": "Remove-PickedToBin 'gamesave'"
     },
     {
       "id": "nvidia-updateframework",
@@ -331,15 +423,38 @@
         "en": "NVIDIA UpdateFramework"
       },
       "desc": {
-        "fr": "Anciens installateurs de pilotes",
-        "en": "Old driver installers"
+        "fr": "Installateurs de pilotes déjà téléchargés par l'appli NVIDIA (ota-artifacts), ceux de moins de 24 h sont gardés. Va à la corbeille",
+        "en": "Driver installers the NVIDIA app already downloaded (ota-artifacts), anything under 24 h old is kept. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-NvidiaArtifacts)",
+      "apply": "Remove-AllToBin",
+      "bin": true
+    },
+    {
+      "id": "gpu-installer-folders",
+      "title": {
+        "fr": "Dossiers d'installateurs GPU",
+        "en": "GPU installer folders"
+      },
+      "desc": {
+        "fr": "C:\\NVIDIA, C:\\AMD, C:\\Intel : fichiers extraits par les installateurs de pilotes, inutiles ensuite. Va à la corbeille",
+        "en": "C:\\NVIDIA, C:\\AMD, C:\\Intel: files the driver installers extract, useless afterwards. Goes to the Recycle Bin"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "detect": "Write-Stats (Get-GpuInstallerFolders)",
+      "apply": "Remove-AllToBin",
+      "bin": true
     },
     {
       "id": "vscode-orphan-extensions",
@@ -348,15 +463,88 @@
         "en": "Orphan VS Code extensions"
       },
       "desc": {
-        "fr": "Anciennes versions restées sur le disque",
-        "en": "Old versions left on disk"
+        "fr": "Dossiers de .vscode\\extensions absents de extensions.json. Ignoré si VS Code est ouvert. Va à la corbeille",
+        "en": ".vscode\\extensions folders missing from extensions.json. Skipped while VS Code is open. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-VscodeOrphans)",
+      "apply": "Remove-AllToBin",
+      "bin": true
+    },
+    {
+      "id": "old-drivers",
+      "title": {
+        "fr": "Anciens pilotes",
+        "en": "Old drivers"
+      },
+      "desc": {
+        "fr": "Anciennes versions de pilotes dans le magasin de pilotes Windows (surtout affichage NVIDIA, AMD, Intel). Les pilotes utilisés et le plus récent de chaque série sont gardés",
+        "en": "Older driver versions in the Windows driver store (mostly NVIDIA, AMD, Intel display). Drivers in use and the newest of each series are kept"
+      },
+      "kind": "list",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "pick": "check",
+      "freed": true,
+      "slow": true,
+      "detect": "Get-DriverRows",
+      "apply": "Remove-DriversPicked",
+      "irreversible": {
+        "fr": "Ces anciens pilotes sont supprimés pour de bon (pas d'annulation ; Windows peut les retélécharger) : {names}.",
+        "en": "These old drivers are deleted for good (no undo; Windows can download them again): {names}."
+      }
+    },
+    {
+      "id": "windows-old",
+      "title": {
+        "fr": "Ancienne version de Windows",
+        "en": "Previous Windows version"
+      },
+      "desc": {
+        "fr": "Windows.old, $Windows.~BT, $Windows.~WS : restes d'une mise à jour, supprimés par le Nettoyage de disque de Windows",
+        "en": "Windows.old, $Windows.~BT, $Windows.~WS: leftovers of an upgrade, removed by Windows' own Disk Cleanup"
+      },
+      "kind": "clean",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "timeout": 1800,
+      "detect": "Write-Stats (Get-WinOldFolders)",
+      "apply": "Invoke-WinOldClean",
+      "irreversible": {
+        "fr": "Tu ne pourras plus revenir à l'ancienne version de Windows ({names}).",
+        "en": "You will not be able to go back to the previous version of Windows ({names})."
+      }
+    },
+    {
+      "id": "hibernation",
+      "title": {
+        "fr": "Couper la mise en veille prolongée",
+        "en": "Turn off hibernation"
+      },
+      "desc": {
+        "fr": "Supprime hiberfil.sys : libère de la place, mais le PC ne pourra plus hiberner (Démarrage rapide désactivé aussi)",
+        "en": "Removes hiberfil.sys: frees space, but the PC will no longer hibernate (Fast Startup is turned off too)"
+      },
+      "kind": "toggle",
+      "group": "check",
+      "risk": "check",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "detect": "Write-HibernateState",
+      "apply": "Invoke-Change 'powercfg /h off' { powercfg.exe /h off; if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' } }",
+      "undo": "Invoke-Change 'powercfg /h on' { powercfg.exe /h on; if ($LASTEXITCODE -ne 0) { throw 'powercfg failed' } }"
     },
     {
       "id": "used-installers",
@@ -410,15 +598,18 @@
         "en": "Browser cookies"
       },
       "desc": {
-        "fr": "Te déconnecte de tes sites",
-        "en": "Signs you out of your sites"
+        "fr": "Te déconnecte de tes sites. Seul le fichier de cookies part (mots de passe intacts), navigateur ouvert ignoré. Va à la corbeille",
+        "en": "Signs you out of your sites. Only the cookie file goes (passwords untouched), a running browser is skipped. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-BrowserPaths 'cookies')",
+      "apply": "Remove-AllToBin",
+      "bin": true
     },
     {
       "id": "browser-history",
@@ -427,15 +618,18 @@
         "en": "Browser history"
       },
       "desc": {
-        "fr": "Te déconnecte de tes sites, efface l'historique",
-        "en": "Erases your browsing history"
+        "fr": "Efface l'historique de navigation (pas les mots de passe), navigateur ouvert ignoré. Va à la corbeille",
+        "en": "Erases your browsing history (not passwords), a running browser is skipped. Goes to the Recycle Bin"
       },
       "kind": "clean",
       "group": "check",
       "risk": "check",
       "recommended": false,
       "reboot": false,
-      "default": false
+      "default": false,
+      "detect": "Write-Stats (Get-BrowserPaths 'history')",
+      "apply": "Remove-AllToBin",
+      "bin": true
     },
     {
       "id": "godot-cache",

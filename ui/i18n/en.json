@@ -58,5 +58,9 @@
   "restorePointNote": "Windows makes only one every 24 h: it is skipped otherwise.",
   "restorePointFailed": "Restore point not created (turned off in Windows?)",
   "freedNow": "{size} freed",
-  "progressDetail": "{name}: {text} · {s} s"
+  "progressDetail": "{name}: {text} · {s} s",
+  "mapPick": "Pick a drive to draw its map.",
+  "mapBack": "Back",
+  "mapScanning": "Scanning {path}…",
+  "mapDone": "Map of {path} ready ({s} s)"
 }

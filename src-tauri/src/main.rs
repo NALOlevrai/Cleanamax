@@ -94,6 +94,26 @@ fn analysed() -> &'static Mutex<HashMap<String, Vec<String>>> {
     A.get_or_init(Default::default)
 }
 
+/// Items with "drill" (the disk map): the folder paths of every level of the map the user is looking at, one list per level (the drives, then each folder opened).
+/// A drill detect gets row numbers [level, row] and the folder is looked up here, never taken from the UI.
+fn drill_stack() -> &'static Mutex<HashMap<String, Vec<Vec<String>>>> {
+    static D: OnceLock<Mutex<HashMap<String, Vec<Vec<String>>>>> = OnceLock::new();
+    D.get_or_init(Default::default)
+}
+
+/// The folder at stack[level][row]: an existing absolute local directory, else an error.
+fn drill_path(stack: &[Vec<String>], level: usize, row: usize) -> Result<String, String> {
+    let p = stack.get(level).and_then(|l| l.get(row)).ok_or("scan first")?;
+    if reveal_ok(p) && std::path::Path::new(p).is_dir() { Ok(p.clone()) } else { Err("not a folder".into()) }
+}
+
+/// The "path" of every row of a detect result ("" when a row has none).
+fn detected_row_paths(stdout: &str) -> Vec<String> {
+    serde_json::from_str::<serde_json::Value>(stdout).ok()
+        .and_then(|v| v["rows"].as_array().cloned()).unwrap_or_default()
+        .iter().map(|r| r["path"].as_str().unwrap_or("").to_string()).collect()
+}
+
 /// "prev" saved by the last apply of each item, waiting for journal_append to write it into the journal.
 fn pending_prev() -> &'static Mutex<HashMap<String, serde_json::Value>> {
     static P: OnceLock<Mutex<HashMap<String, serde_json::Value>>> = OnceLock::new();
@@ -157,8 +177,15 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
     let timeout = timeout_secs(item);
     let bin = item["bin"] == true;
     let pick = item["pick"].is_string();
-    if rows.is_some() && !(pick && action != "detect") { return Err("bad rows".into()); }
-    let hex = if pick && action != "detect" && rows.is_some() {
+    let drill = item["drill"] == true && action == "detect";
+    if rows.is_some() && !(pick && action != "detect") && !drill { return Err("bad rows".into()); }
+    let hex = if drill {
+        match rows.as_deref() { // [level, row]: open that folder; no rows: start again from the drives
+            None => None,
+            Some(&[l, n]) => Some(drill_path(drill_stack().lock().unwrap().get(&item_id).map(|s| s.as_slice()).unwrap_or(&[]), l, n)?.bytes().map(|b| format!("{b:02x}")).collect::<String>()),
+            Some(_) => return Err("bad rows".into()),
+        }
+    } else if pick && action != "detect" && rows.is_some() {
         let all = analysed().lock().unwrap();
         let keys = pick_keys(all.get(&item_id).ok_or("scan first")?, rows.as_deref().unwrap_or_default(), bin);
         if keys.is_empty() { return Err("nothing picked".into()); }
@@ -181,6 +208,12 @@ async fn run_item(item_id: String, action: String, rows: Option<Vec<usize>>) -> 
         if let Ok(file) = journal_file().map(|f| f.with_file_name("freed.json")) {
             if let Some(new) = freed_after(fs::read_to_string(&file).ok().as_deref(), &res.stdout) { let _ = fs::write(file, new); }
         }
+    }
+    if drill && res.code == 0 {
+        let list = detected_row_paths(&res.stdout);
+        let mut all = drill_stack().lock().unwrap();
+        let st = all.entry(item_id.clone()).or_default();
+        match rows.as_deref() { Some(&[l, _]) => { st.truncate(l + 1); st.push(list); } _ => *st = vec![list] }
     }
     if (bin || pick) && action == "detect" && res.code == 0 {
         analysed().lock().unwrap().insert(item_id, if pick { detected_keys(&res.stdout) } else { detected_paths(&res.stdout) });
@@ -316,6 +349,23 @@ mod tests {
         let out = r#"{"rows":[{"key":"x\ty"},{"key":"bad\nkey"},{"label":"no key"}]}"#;
         assert_eq!(detected_keys(out), vec!["x\ty".to_string(), String::new(), String::new()]);
         assert!(detected_keys("not json").is_empty());
+    }
+    #[test]
+    fn drill_opens_only_listed_folders() {
+        let out = r#"{"rows":[{"path":"C:\\Windows"},{"label":"no path"},{"path":"C:\\nope-xyz"},{"path":"C:\\Windows\\..\\Windows"}]}"#;
+        let stack = vec![detected_row_paths(out)];
+        assert_eq!(stack[0].len(), 4);
+        assert_eq!(drill_path(&stack, 0, 0).unwrap(), r"C:\Windows");
+        for (l, n) in [(0, 1), (0, 2), (0, 3), (0, 9), (1, 0)] { assert!(drill_path(&stack, l, n).is_err(), "{l},{n}"); }
+        assert!(detected_row_paths("not json").is_empty());
+    }
+    #[test]
+    fn drill_rows_are_checked() {
+        let r = |rows: Option<Vec<usize>>| tauri::async_runtime::block_on(run_item("disk-map".into(), "detect".into(), rows)).err();
+        assert_eq!(r(Some(vec![0])).as_deref(), Some("bad rows"));
+        assert_eq!(r(Some(vec![0, 0])).as_deref(), Some("scan first"));
+        let a = tauri::async_runtime::block_on(run_item("disk-map".into(), "apply".into(), Some(vec![0, 0])));
+        assert_eq!(a.err().as_deref(), Some("item has no such script"));
     }
     #[test]
     fn toggles_have_apply_and_undo() {

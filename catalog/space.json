@@ -18,6 +18,26 @@
   },
   "items": [
     {
+      "id": "disk-map",
+      "title": {
+        "fr": "Carte du disque",
+        "en": "Disk map"
+      },
+      "desc": {
+        "fr": "Lecture seule : les plus gros dossiers d'un disque dessinés en rectangles (2 niveaux). Choisis un disque, clique un rectangle pour entrer dedans",
+        "en": "Read-only: the biggest folders of a drive drawn as rectangles (2 levels). Pick a drive, click a rectangle to go inside"
+      },
+      "kind": "list",
+      "group": "tools",
+      "risk": "safe",
+      "recommended": false,
+      "reboot": false,
+      "default": false,
+      "drill": true,
+      "timeout": 900,
+      "detect": "Get-DiskMap"
+    },
+    {
       "id": "big-folders",
       "title": {
         "fr": "Plus gros dossiers",

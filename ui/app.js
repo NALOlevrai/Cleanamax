@@ -25,6 +25,7 @@ const st = {
   progress: null, // {title, start, done, total, key, detail} of the item being analysed / applied
   slow: new Set(), // ids of "slow" items still being analysed (their row says "analyse…")
   journal: [],  // entries of the Journal screen
+  map: {},      // "drill" item id -> {hist: [drives, map of a drive, map of a folder...], busy, target}
 };
 
 // An item is "soon" (disabled) until it has the scripts its kind needs.
@@ -45,6 +46,7 @@ async function detect(i) {
     st.res[i.id] = r.code === 0 && r.stdout ? JSON.parse(r.stdout) : {};
   } catch { st.res[i.id] = {}; }
   if (i.kind === 'toggle' && st.res[i.id].state !== undefined) st.sel[i.id] = st.res[i.id].state;
+  if (i.drill) st.map[i.id] = { hist: [st.res[i.id]], busy: false, target: '' }; // a new analysis starts again from the drives
   // Pick lists: one switch (state) or checkbox (checked) per row.
   if (i.pick) st.rows[i.id] = (st.res[i.id].rows ?? []).map((r) => (i.pick === 'switch' ? !!r.state : !!r.checked));
 }
@@ -231,8 +233,90 @@ function extra(i) {
     + (r.paths?.length ? `<details class="paths"><summary>${t('pathsFound', { n: r.paths.length })}</summary>${r.paths.map((p) => `<div>${esc(p)}</div>`).join('')}</details>` : '');
 }
 
+// ---------- Disk map: squarified treemap of two levels, plain absolutely-positioned divs (no library) ----------
+const MW = 1000, MH = 560; // virtual size of the map; rectangles are drawn as percentages of it
+
+// Bruls squarified layout: items [{v}] biggest first, into the rectangle x,y,w,h. Returns [{it, x, y, w, h}].
+function squarify(items, x, y, w, h) {
+  const out = [];
+  const total = items.reduce((s, it) => s + it.v, 0);
+  if (!(total > 0) || w <= 0 || h <= 0) return out;
+  let rest = items.filter((it) => it.v > 0).map((it) => ({ it, a: (it.v / total) * w * h }));
+  while (rest.length) {
+    const side = Math.min(w, h);
+    const worst = (row, s) => Math.max((side * side * Math.max(...row.map((r) => r.a))) / (s * s), (s * s) / (side * side * Math.min(...row.map((r) => r.a))));
+    let row = [rest[0]], s = rest[0].a, n = 1;
+    while (n < rest.length && worst([...row, rest[n]], s + rest[n].a) <= worst(row, s)) { row.push(rest[n]); s += rest[n].a; n++; }
+    const thick = s / side;
+    let off = 0;
+    for (const r of row) {
+      const len = r.a / thick;
+      out.push(w >= h ? { it: r.it, x, y: y + off, w: thick, h: len } : { it: r.it, x: x + off, y, w: len, h: thick });
+      off += len;
+    }
+    if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
+    rest = rest.slice(n);
+  }
+  return out;
+}
+
+// Rectangles of one map result: a group per folder under the root (with its children inside), or a lone rectangle when it has no children.
+function mapRects(rows) {
+  const groups = [];
+  rows.forEach((r, n) => {
+    if (r.lvl === 1) groups.push({ n, v: r.bytes, kids: [] });
+    else if (r.lvl === 2) groups.find((g) => g.n === r.p)?.kids.push({ n, v: r.bytes });
+  });
+  const out = [];
+  squarify(groups, 0, 0, MW, MH).forEach(({ it, x, y, w, h }, ci) => {
+    if (!it.kids.length) return out.push({ n: it.n, x, y, w, h, ci, k: 'kid' });
+    const head = w >= 100 && h >= 60 ? 18 : 0, pad = 2; // a title strip when the group is big enough to read it
+    out.push({ n: it.n, x, y, w, h, ci, k: 'grp' });
+    for (const c of squarify(it.kids, x + pad, y + head + pad, w - 2 * pad, h - head - 2 * pad)) out.push({ n: c.it.n, x: c.x, y: c.y, w: c.w, h: c.h, ci, k: 'kid' });
+  });
+  return out;
+}
+
+function mapView(i) {
+  const m = st.map[i.id], drives = st.res[i.id]?.rows ?? [];
+  if (!m || !drives.length) return '';
+  const cur = m.hist.at(-1), lvl = m.hist.length - 1;
+  const chips = drives.map((d, n) => `<button class="btn${cur.root?.toLowerCase().startsWith(d.path.toLowerCase()) ? ' primary' : ''}" data-drill="${i.id}" data-l="0" data-n="${n}"${m.busy ? ' disabled' : ''}>${esc(d.label)} · ${fmt(d.bytes)}</button>`).join('');
+  const head = `<div class="row lrow"><div class="btns wrap">${chips}</div></div>`;
+  if (m.busy) return `${head}<div class="row lrow"><div class="txt desc">${esc(t('mapScanning', { path: m.target }))}</div></div>`;
+  if (!cur.root) return `${head}<div class="row lrow"><div class="txt desc">${t('mapPick')}</div></div>`;
+  const nav = `<div class="row lrow"><button class="btn" data-mapback="${i.id}">${t('mapBack')}</button><div class="txt p" title="${esc(cur.root)}">${esc(cur.root)} · ${fmt(cur.bytes)}</div><button class="btn" data-mapopen="${i.id}">${t('open')}</button></div>`;
+  const pct = (v, of) => `${((v / of) * 100).toFixed(2)}%`;
+  const rects = mapRects(cur.rows).map((r) => {
+    const row = cur.rows[r.n], name = esc(row.label);
+    const label = r.w >= 110 && r.h >= 38 ? `<b>${name}</b><i>${fmt(row.bytes)}</i>` : '';
+    const pos = `left:${pct(r.x, MW)};top:${pct(r.y, MH)};width:${pct(r.w, MW)};height:${pct(r.h, MH)}`;
+    const cls = `tm ${r.k} k${r.ci % 6}${row.drill ? '' : ' flat'}`, tip = `title="${name} · ${fmt(row.bytes)}"`;
+    return row.drill
+      ? `<button class="${cls}" style="${pos}" ${tip} data-drill="${i.id}" data-l="${lvl}" data-n="${r.n}">${label}</button>`
+      : `<div class="${cls}" style="${pos}" ${tip}>${label}</div>`;
+  }).join('');
+  return `${head}${nav}<div class="mapwrap"><div class="treemap">${rects}</div></div>`;
+}
+
+async function drill(id, l, n) {
+  const i = st.items[id], m = st.map[id];
+  if (!m || m.busy || st.busy) return;
+  m.busy = true; m.target = m.hist[l]?.rows?.[n]?.path ?? ''; render();
+  const t0 = Date.now();
+  try {
+    const r = await backend.run(i, 'detect', [l, n]);
+    if (st.map[id] !== m) return; // a new analysis replaced the map meanwhile
+    if (r.code !== 0) throw new Error(String(r.stderr ?? '').trim().split(/\r?\n/).pop() || 'failed');
+    const res = JSON.parse(r.stdout);
+    m.hist = [...m.hist.slice(0, l + 1), res];
+    toast(t('mapDone', { path: res.root, s: Math.round((Date.now() - t0) / 1000) }));
+  } catch (e) { toast(t('errorMsg', { msg: String(e?.message ?? e) })); } finally { if (st.map[id] === m) { m.busy = false; render(); } }
+}
+
 // Read-only list items: one row per {path, bytes}, with an "Ouvrir" button.
 function listRows(i) {
+  if (i.drill) return mapView(i);
   if (i.pick) { // a switch (on = as detected) or a checkbox per row, no "Ouvrir"
     const sel = st.rows[i.id] ?? [];
     return (st.res[i.id]?.rows ?? []).map((r, n) => {
@@ -384,10 +468,13 @@ function renderBar() {
 }
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act],[data-reveal],[data-row],[data-undo]');
+  const el = e.target.closest('[data-nav],[data-toggle],[data-run],[data-act],[data-reveal],[data-row],[data-undo],[data-drill],[data-mapback],[data-mapopen]');
   if (!el || el.disabled) return;
-  const { nav, toggle, run, act, reveal, row: pickId, n, undo: entry } = el.dataset;
-  if (entry !== undefined) undoEntry(Number(entry));
+  const { nav, toggle, run, act, reveal, row: pickId, n, undo: entry, drill: drillId, l, mapback, mapopen } = el.dataset;
+  if (drillId) drill(drillId, Number(l), Number(n));
+  else if (mapback) { const h = st.map[mapback]?.hist; if (h?.length > 1 && !st.map[mapback].busy) { h.pop(); render(); } }
+  else if (mapopen) backend.reveal(st.map[mapopen]?.hist.at(-1)?.root).catch(() => {});
+  else if (entry !== undefined) undoEntry(Number(entry));
   else if (pickId) { st.rows[pickId][n] = !st.rows[pickId][n]; render(); }
   else if (reveal) backend.reveal(st.res[reveal]?.rows?.[n]?.path).catch(() => {});
   else if (nav) { st.cur = nav; if (nav === 'journal') st.journal = await backend.journalRead().catch(() => []); render(); }

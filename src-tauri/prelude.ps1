@@ -49,18 +49,25 @@ function Remove-ToBin([string]$Path) {
   Use-Cm
   $why = Test-BinFits $p
   if ($why) { throw $why }
+  if ($DryRun) { [Console]::Error.WriteLine("[dry] Recycle Bin: $p"); return }
   $r = [Cm]::Trash($p)
   if (Test-Path -LiteralPath $p) { throw "not moved to the Recycle Bin (code $r)" }
 }
 
-# detect output: {bytes,count,paths[,skipped]} for a list of folders (only existing ones are kept).
+# @(bytes, files) of a folder or a single file.
+function Get-SizeOf([string]$P) {
+  Use-Cm
+  if (Test-Path -LiteralPath $P -PathType Leaf) { @((Get-Item -LiteralPath $P -Force).Length, 1) } else { [Cm]::Size($P) }
+}
+# detect output: {bytes,count,paths[,skipped]} for a list of folders or files (only existing ones are kept).
 function Write-Stats($Paths) {
   Use-Cm
-  $Paths = @($Paths | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
+  $Paths = @($Paths | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Group-Object | ForEach-Object { $_.Group[0] }) # same path in another case counts once
   $b = 0; $n = 0
-  foreach ($p in $Paths) { $s = [Cm]::Size($p); $b += $s[0]; $n += $s[1] }
+  foreach ($p in $Paths) { $s = Get-SizeOf $p; $b += $s[0]; $n += $s[1] }
   $o = @{ bytes = [int64]$b; count = [int64]$n; paths = $Paths }
   if ($script:Skipped) { $o.skipped = @($script:Skipped) }
+  if ($script:Note) { $o.note = $script:Note }
   $o | ConvertTo-Json -Compress -Depth 3
 }
 # apply for "bin" items: send every analysed folder ($AnalysedHex, set by Rust from the last detect) to the Recycle Bin.
@@ -71,7 +78,7 @@ function Remove-AllToBin {
   $text = ConvertFrom-Hex $AnalysedHex
   $moved = 0; $bytes = 0; $failed = @()
   foreach ($p in ($text -split "`n" | Where-Object { $_ })) {
-    try { $sz = if (Test-Path -LiteralPath $p) { [Cm]::Size($p)[0] } else { 0 }; Remove-ToBin $p; $moved++; $bytes += $sz } catch { $failed += @{ path = $p; reason = $_.Exception.Message } }
+    try { $sz = if (Test-Path -LiteralPath $p) { (Get-SizeOf $p)[0] } else { 0 }; Remove-ToBin $p; $moved++; $bytes += $sz } catch { $failed += @{ path = $p; reason = $_.Exception.Message } }
   }
   @{ moved = $moved; bytes = [int64]$bytes; failed = $failed } | ConvertTo-Json -Compress -Depth 3
 }
@@ -86,16 +93,16 @@ function Write-Rows($Rows) {
 # User temp: a top-level file goes if not written for 24 h; a top-level folder goes whole only if nothing inside was written for 24 h
 # (apps using temp live stay intact). Folders named like a running process are also kept. $Delete = $false: detect
 # {bytes,count,skipped}; $true: apply {moved,ignored,failed}. Same walk, same numbers.
-function Invoke-TempClean([bool]$Delete) {
+function Invoke-TempClean([bool]$Delete, [string]$Dir = $env:TEMP) {
   Use-Cm
   $running = @(Get-Process | ForEach-Object { $_.Name.ToLower() })
   $skip = @(); $skipped = @()
-  foreach ($d in Get-ChildItem -LiteralPath $env:TEMP -Directory -Force -ErrorAction SilentlyContinue) {
+  foreach ($d in Get-ChildItem -LiteralPath $Dir -Directory -Force -ErrorAction SilentlyContinue) {
     $key = ($d.Name -replace '\s', '').ToLower()
     if ($key.Length -ge 4 -and @($running | Where-Object { $_.StartsWith($key) })) { $skip += $d.Name; $skipped += $d.Name }
   }
   $failed = New-Object 'System.Collections.Generic.List[string]'
-  $t = [Cm]::Old($env:TEMP, (Get-Date).AddHours(-24), [string[]]$skip, $Delete, $failed)
+  $t = [Cm]::Old($Dir, (Get-Date).AddHours(-24), [string[]]$skip, $Delete, $failed)
   if ($Delete) { @{ moved = $t[1]; bytes = $t[0]; ignored = $t[2]; failed = @($failed | ForEach-Object { @{ path = $_; reason = 'in use' } }) } | ConvertTo-Json -Compress -Depth 3 }
   else { @{ bytes = $t[0]; count = $t[1]; skipped = $skipped } | ConvertTo-Json -Compress }
 }
@@ -1377,10 +1384,384 @@ function Remove-PickedToBin([string]$Kind) {
     $isDir = Test-Path -LiteralPath $k -PathType Container
     if ($Kind -eq 'installer' -and ($k -notlike "$env:USERPROFILE\Downloads\*" -or $k -notmatch '(?i)\.(exe|msi)$' -or $isDir)) { throw 'not an installer of your Downloads folder' }
     if ($Kind -eq 'empty' -and (-not $isDir -or -not $k.StartsWith("$env:USERPROFILE\", 'OrdinalIgnoreCase') -or [Cm]::Size($k)[1] -ne 0)) { throw 'not an empty folder of your profile' }
-    $sz = if ($isDir) { 0 } else { (Get-Item -LiteralPath $k).Length }
+    if ($Kind -eq 'gamesave') {
+      $i = Get-SteamInfo
+      if (-not $isDir -or -not $i -or $k -notmatch '(?i)^(.+)\\userdata\\\d+\\(\d+)$' -or $matches[1] -ne $i.steam -or $i.ids[$matches[2]] -or $SteamKeep -contains $matches[2]) { throw 'not a save folder of an uninstalled Steam game' }
+    }
+    $sz = if ($isDir) { if ($Kind -eq 'gamesave') { (Get-SizeOf $k)[0] } else { 0 } } else { (Get-Item -LiteralPath $k).Length }
     Invoke-Row "Recycle Bin: $k" { Remove-ToBin $k }
     $script:Freed += $sz
   }
   $r.bytes = [int64]$script:Freed
   Write-Each $r
+}
+
+# ---------- Batch E: cleaning items, old drivers, game leftovers, disk map ----------
+function Stop-Script([string]$Msg) { [Console]::Error.WriteLine($Msg); exit 1 }
+
+# Files (FileInfo) these cleaners delete for good (system junk: dumps, logs, thumbnails). A locked file is left alone, never forced.
+# Same list for detect and apply, so the sizes match. detect {bytes,count[,note]}, apply {moved,bytes,ignored,failed}.
+function Test-Unlocked([string]$P) { try { $f = [IO.File]::Open($P, 'Open', 'Read', 'None'); $f.Close(); $true } catch { $false } }
+function Get-FilesUnder($Roots, [double]$OlderDays = 0, [string[]]$Ext, [bool]$Recurse = $true) {
+  $cut = (Get-Date).AddDays(-$OlderDays)
+  foreach ($r in $Roots) {
+    if (-not (Test-Path -LiteralPath $r -PathType Container)) { continue }
+    Get-ChildItem -LiteralPath $r -File -Recurse:$Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut -and (-not $Ext -or $Ext -contains $_.Extension.ToLower()) }
+  }
+}
+function Invoke-FileClean($Files, [bool]$Delete, $Roots) {
+  $b = 0; $n = 0; $locked = 0; $failed = @()
+  foreach ($f in @($Files | Where-Object { $_ })) {
+    if (-not (Test-Unlocked $f.FullName)) { $locked++; continue }
+    if ($Delete) {
+      if ($DryRun) { [Console]::Error.WriteLine("[dry] delete $($f.FullName)") }
+      else { try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { $failed += @{ path = $f.FullName; reason = 'in use' }; continue } }
+    }
+    $b += $f.Length; $n++
+  }
+  if ($Delete -and -not $DryRun) { # empty subfolders left behind (never the roots themselves)
+    foreach ($r in @($Roots | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
+      foreach ($d in (Get-ChildItem -LiteralPath $r -Directory -Recurse -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending)) {
+        if (-not (Get-ChildItem -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue }
+      }
+    }
+  }
+  if ($Delete) { return (Write-Json @{ moved = $n; bytes = [int64]$b; ignored = $locked + $failed.Count; failed = $failed }) }
+  $o = @{ bytes = [int64]$b; count = $n }
+  if ($locked) { $o.note = T "$locked fichier(s) verrouill\u00e9(s) laiss\u00e9(s) en place" "$locked locked file(s) left alone" }
+  Write-Json $o
+}
+function Get-ThumbFiles { Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\Microsoft\Windows\Explorer" -File -Force -Filter 'thumbcache_*.db' -ErrorAction SilentlyContinue }
+$CrashRoots = "$env:LOCALAPPDATA\CrashDumps", "$env:windir\Minidump", "$env:ProgramData\Microsoft\Windows\WER\ReportArchive", "$env:ProgramData\Microsoft\Windows\WER\ReportQueue", "$env:LOCALAPPDATA\Microsoft\Windows\WER\ReportArchive", "$env:LOCALAPPDATA\Microsoft\Windows\WER\ReportQueue"
+function Get-CrashFiles { Get-FilesUnder $CrashRoots; Get-Item -LiteralPath "$env:windir\MEMORY.DMP" -Force -ErrorAction SilentlyContinue }
+# CBS / DISM / Panther setup logs older than 7 days (the live logs are newer, and locked ones are skipped anyway). WER reports are in crash-dumps.
+function Get-WinLogFiles {
+  Get-FilesUnder "$env:windir\Logs\CBS" 7 @('.log', '.cab') $false
+  Get-FilesUnder "$env:windir\Logs\DISM" 7 @('.log') $false
+  Get-FilesUnder "$env:windir\Panther" 7 @('.log') $true
+}
+
+# Windows Update cache: only downloads untouched for 24 h; the two services are stopped around the delete and started again (also if it fails).
+function Invoke-WuClean([bool]$Delete) {
+  Use-Cm
+  $dir = "$env:windir\SoftwareDistribution\Download"
+  if (-not (Test-Path -LiteralPath $dir)) { return (Write-Json @{ bytes = 0; count = 0 }) }
+  $cut = (Get-Date).AddHours(-24); $failed = New-Object 'System.Collections.Generic.List[string]'
+  if (-not $Delete) { $t = [Cm]::Old($dir, $cut, [string[]]@(), $false, $failed); return (Write-Json @{ bytes = $t[0]; count = $t[1] }) }
+  $stopped = @()
+  try {
+    foreach ($n in 'wuauserv', 'bits') {
+      $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+      if ($s -and $s.Status -eq 'Running') {
+        if ($DryRun) { [Console]::Error.WriteLine("[dry] stop service $n"); $stopped += $n }
+        else { try { Stop-Service -Name $n -Force -ErrorAction Stop; $s.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30)); $stopped += $n } catch { } }
+      }
+    }
+    $t = [Cm]::Old($dir, $cut, [string[]]@(), (-not $DryRun), $failed)
+  } finally {
+    foreach ($n in $stopped) { if ($DryRun) { [Console]::Error.WriteLine("[dry] start service $n") } else { Start-Service -Name $n -ErrorAction SilentlyContinue } }
+  }
+  Write-Json @{ moved = $t[1]; bytes = $t[0]; ignored = $t[2]; failed = @($failed | ForEach-Object { @{ path = $_; reason = 'in use' } }) }
+}
+
+# Recycle Bin (all drives): size from the Shell, apply = Clear-RecycleBin per drive. Real emptying: no undo.
+function Get-BinTotals { $n = 0; $b = 0; try { foreach ($it in (New-Object -ComObject Shell.Application).NameSpace(10).Items()) { $b += [int64]$it.Size; $n++ } } catch { }; @($b, $n) }
+function Invoke-BinClean([bool]$Delete) {
+  $t = Get-BinTotals
+  if (-not $Delete) { return (Write-Json @{ bytes = [int64]$t[0]; count = $t[1] }) }
+  foreach ($d in $Drives) {
+    if ($DryRun) { [Console]::Error.WriteLine("[dry] Clear-RecycleBin $d") } else { Clear-RecycleBin -DriveLetter $d.Substring(0, 1) -Force -ErrorAction SilentlyContinue }
+  }
+  $left = if ($DryRun) { @(0, 0) } else { Get-BinTotals }
+  Write-Json @{ moved = $t[1] - $left[1]; bytes = [int64][math]::Max(0, $t[0] - $left[0]); failed = @() }
+}
+
+# Restore point storage of the system drive. MaxSpace comes from WMI (any language); absent / unreadable = hidden row.
+function Get-ShadowCap {
+  Use-Cm
+  $g = [Cm]::VolumeGuid("$env:SystemDrive\")
+  try { $s = @(Get-CimInstance Win32_ShadowStorage -ErrorAction Stop | Where-Object { $g -and $_.Volume.DeviceID -like "*$g*" })[0] } catch { return $null }
+  if (-not $s) { return $null }
+  @{ max = $(if ($s.MaxSpace -ge 4611686018427387904 -or $s.MaxSpace -lt 0) { $null } else { [int64]$s.MaxSpace }); total = [int64][IO.DriveInfo]::new("$env:SystemDrive\").TotalSize }
+}
+function Write-ShadowCap {
+  $c = Get-ShadowCap
+  if (-not $c) { return (Write-Hidden) }
+  $now = if ($c.max) { "$(Get-Gb $c.max) ($([math]::Round(100 * $c.max / $c.total, 1)) %)" } else { T 'aucun (illimit\u00e9)' 'none (unlimited)' }
+  Write-Json @{ state = [bool]($c.max -and $c.max -le $c.total * 0.051); note = (T "Plafond actuel : $now" "Current cap: $now") }
+}
+function Set-ShadowCap([string]$Size) {
+  $d = $env:SystemDrive
+  Invoke-Change "vssadmin resize shadowstorage /for=$d /on=$d /maxsize=$Size" { & vssadmin.exe resize shadowstorage "/for=$d" "/on=$d" "/maxsize=$Size" | Out-Null; if ($LASTEXITCODE -ne 0) { throw "vssadmin exit $LASTEXITCODE" } }
+}
+function Invoke-ShadowCapApply {
+  $c = Get-ShadowCap
+  if (-not $c -and -not $DryRun) { Stop-Script 'System Protection has no storage on the system drive' }
+  Set-ShadowCap '5%'
+  Write-Json @{ prev = @{ drive = $env:SystemDrive; size = $(if ($c -and $c.max) { [string]$c.max } else { 'UNBOUNDED' }) } }
+}
+# The journal is a user-writable file and this runs as admin: only this drive and a plain size are accepted.
+function Invoke-ShadowCapUndo {
+  $size = '10%'
+  if ($Prev -and $Prev.prev -and $Prev.prev.drive -eq $env:SystemDrive -and [string]$Prev.prev.size -match '^(UNBOUNDED|\d{9,18})$') { $size = [string]$Prev.prev.size }
+  Set-ShadowCap $size
+}
+
+# Storage Sense on/off (HKCU policy value 01).
+$StorageSense = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
+
+# Old versions of apps that keep app-x.y.z folders side by side (Squirrel: Discord, Slack...), and Claude Code's versions folder. Keeps the newest, never one in use.
+function Get-StaleVersions($Dirs, $Running) {
+  $v = @($Dirs | Where-Object { $_.Name -match '^(app-)?\d+(\.\d+){1,3}$' } | Sort-Object { [version]($_.Name -replace '^app-', '') } -Descending)
+  foreach ($d in ($v | Select-Object -Skip 1)) {
+    if (@($Running | Where-Object { $_ -like "$($d.FullName)\*" -or $_ -eq $d.FullName })) { $script:Skipped += $d.Name } else { $d.FullName }
+  }
+}
+function Get-OldAppVersions {
+  $script:Skipped = @(); $script:Note = ''
+  $running = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Path } catch { } } | Where-Object { $_ })
+  foreach ($a in Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Force -ErrorAction SilentlyContinue) {
+    Get-StaleVersions @(Get-ChildItem -LiteralPath $a.FullName -Directory -Force -Filter 'app-*' -ErrorAction SilentlyContinue) $running
+  }
+  Get-StaleVersions @(Get-ChildItem -LiteralPath "$env:USERPROFILE\.local\share\claude\versions" -Force -ErrorAction SilentlyContinue) $running
+}
+
+# Driver extraction folders left at the root of the system drive by GPU installers; one written in the last 24 h (installer running) is kept.
+function Get-GpuInstallerFolders {
+  Use-Cm; $script:Skipped = @(); $script:Note = ''; $cut = (Get-Date).AddHours(-24)
+  foreach ($n in 'NVIDIA', 'AMD', 'Intel') {
+    $p = "$env:SystemDrive\$n"
+    if (Test-Path -LiteralPath $p -PathType Container) { if ([Cm]::Recent($p, $cut)) { $script:Skipped += $n } else { $p } }
+  }
+}
+
+# NVIDIA app: downloaded installers under ota-artifacts (the ones written in the last 24 h are kept).
+function Get-NvidiaArtifacts {
+  Use-Cm; $script:Skipped = @(); $script:Note = ''
+  $dir = "$env:ProgramData\NVIDIA Corporation\NVIDIA App\UpdateFramework\ota-artifacts"
+  if (-not (Test-Path -LiteralPath $dir)) { return }
+  $cut = (Get-Date).AddHours(-24); $recent = 0
+  foreach ($c in Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue) {
+    if ($(if ($c.PSIsContainer) { [Cm]::Recent($c.FullName, $cut) } else { $c.LastWriteTime -ge $cut })) { $recent++ } else { $c.FullName }
+  }
+  if ($recent) { $script:Note = T "$recent \u00e9l\u00e9ment(s) r\u00e9cent(s) gard\u00e9(s)" "$recent recent item(s) kept" }
+}
+
+# VS Code extension folders that extensions.json does not list. Skipped while VS Code runs (an install may be half done) or if the list looks empty.
+function Get-VscodeOrphans {
+  $script:Skipped = @(); $script:Note = ''; $dir = "$env:USERPROFILE\.vscode\extensions"; $js = "$dir\extensions.json"
+  if (-not (Test-Path -LiteralPath $js)) { return }
+  if (@(Get-Process -Name Code -ErrorAction SilentlyContinue)) { $script:Skipped = @('VS Code'); return }
+  $known = @{}
+  try { foreach ($e in (Get-Content -Raw -LiteralPath $js | ConvertFrom-Json)) { $r = if ($e.relativeLocation) { [string]$e.relativeLocation } else { Split-Path -Leaf ([string]$e.location.path) }; $known[$r.ToLower()] = $true } } catch { return }
+  if (-not $known.Count) { return }
+  Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.Name.StartsWith('.') -and -not $known[$_.Name.ToLower()] } | ForEach-Object FullName
+}
+
+# ----- Browsers (running ones are skipped and named) -----
+$Browsers = @(
+  @{ n = 'Chrome'; p = 'chrome'; kind = 'chromium'; root = "$env:LOCALAPPDATA\Google\Chrome\User Data" },
+  @{ n = 'Edge'; p = 'msedge'; kind = 'chromium'; root = "$env:LOCALAPPDATA\Microsoft\Edge\User Data" },
+  @{ n = 'Brave'; p = 'brave'; kind = 'chromium'; root = "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\User Data" },
+  @{ n = 'Opera'; p = 'opera'; kind = 'single'; root = "$env:APPDATA\Opera Software\Opera Stable" },
+  @{ n = 'Opera GX'; p = 'opera'; kind = 'single'; root = "$env:APPDATA\Opera Software\Opera GX Stable" },
+  @{ n = 'Firefox'; p = 'firefox'; kind = 'firefox'; root = "$env:APPDATA\Mozilla\Firefox\Profiles"; local = "$env:LOCALAPPDATA\Mozilla\Firefox\Profiles" })
+# Only these files / folders are ever touched. Never Login Data, Web Data, Bookmarks, Local State...
+$BrowserParts = @{
+  cache = @{ chromium = 'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache'; firefox = @('cache2') }
+  cookies = @{ chromium = 'Network\Cookies', 'Network\Cookies-journal', 'Cookies', 'Cookies-journal'; firefox = 'cookies.sqlite', 'cookies.sqlite-wal' }
+  history = @{ chromium = 'History', 'History-journal' }
+}
+function Get-BrowserPaths([string]$What) {
+  $running = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $_.Name.ToLower() })
+  $script:Skipped = @(); $script:Note = ''; $out = @()
+  foreach ($b in $Browsers) {
+    $base = if ($What -eq 'cache' -and $b.local) { $b.local } else { $b.root }
+    if (-not (Test-Path -LiteralPath $base)) { continue }
+    $rel = $BrowserParts[$What][$(if ($b.kind -eq 'firefox') { 'firefox' } else { 'chromium' })]
+    if (-not $rel) { continue }
+    if ($running -contains $b.p) { $script:Skipped += $b.n; continue }
+    $profiles = switch ($b.kind) {
+      'single' { @($base) }
+      'firefox' { @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName) }
+      default { @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' } | ForEach-Object FullName) }
+    }
+    foreach ($p in $profiles) { foreach ($r in $rel) { $out += Join-Path $p $r } }
+    if ($What -eq 'cache' -and $b.kind -eq 'chromium') { $out += Join-Path $base 'ShaderCache'; $out += Join-Path $base 'GrShaderCache' }
+  }
+  if ($What -eq 'history') { $script:Note = T 'Firefox ignor\u00e9 : son historique est dans le m\u00eame fichier que les marque-pages' 'Firefox skipped: its history is in the same file as the bookmarks' }
+  $out
+}
+
+# ----- Games: Steam leftovers of uninstalled games, shader caches of installed ones -----
+# $null when Steam is missing or a library folder is unreachable (a game on an unplugged drive must not look uninstalled); the reason goes to $script:Note.
+$SteamKeep = '7', '760', '241100', '353370', '250820' # Steam's own userdata folders (client config, screenshots, controller configs): never game saves
+function Get-SteamInfo([string]$Steam) {
+  if (-not $Steam) { $Steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath }
+  if (-not $Steam) { return $null }
+  $Steam = $Steam -replace '/', '\'
+  $libs = @($Steam); $vdf = "$Steam\steamapps\libraryfolders.vdf"
+  if (Test-Path -LiteralPath $vdf) { foreach ($m in [regex]::Matches((Get-Content -Raw -LiteralPath $vdf), '"path"\s+"([^"]+)"')) { $libs += ($m.Groups[1].Value -replace '\\\\', '\') } }
+  $libs = @($libs | Group-Object | ForEach-Object { $_.Group[0] }) # registry and vdf may spell a path in different cases
+  foreach ($l in $libs) { if (-not (Test-Path -LiteralPath "$l\steamapps")) { $script:Note = (T 'Steam ignor\u00e9 : biblioth\u00e8que introuvable (disque d\u00e9branch\u00e9 ?) ' 'Steam skipped: library not found (unplugged drive?) ') + $l; return $null } }
+  $ids = @{}
+  foreach ($l in $libs) { foreach ($f in Get-ChildItem -LiteralPath "$l\steamapps" -Filter 'appmanifest_*.acf' -File -ErrorAction SilentlyContinue) { if ($f.Name -match '^appmanifest_(\d+)\.acf$') { $ids[$matches[1]] = $true } } }
+  @{ steam = $Steam; libs = $libs; ids = $ids }
+}
+# steamapps\<Sub>\<appid> folders whose game is (or is not) installed in any library.
+function Get-SteamAppDirs([string]$Sub, [bool]$Installed, $Info) {
+  if (-not $Info) { return }
+  foreach ($l in $Info.libs) {
+    foreach ($d in Get-ChildItem -LiteralPath "$l\steamapps\$Sub" -Directory -ErrorAction SilentlyContinue) { if ($d.Name -match '^\d+$' -and ([bool]$Info.ids[$d.Name] -eq $Installed) -and ($Installed -or $SteamKeep -notcontains $d.Name)) { $d.FullName } }
+  }
+}
+# Installed games' shader caches (games rebuild them) + Windows' DirectX cache + AMD's. NVIDIA's own are in gpu-shader-caches. Uninstalled games' caches are in game-leftovers.
+function Get-GameShaderCaches {
+  $script:Skipped = @(); $script:Note = ''; $l = $env:LOCALAPPDATA
+  Get-SteamAppDirs 'shadercache' $true (Get-SteamInfo)
+  "$l\D3DSCache", "$l\AMD\DxCache", "$l\AMD\DxcCache", "$l\AMD\GLCache", "$l\AMD\VkCache"
+}
+function Get-GameLeftovers {
+  $script:Skipped = @(); $script:Note = T 'Epic Games : pas g\u00e9r\u00e9 (aucun rep\u00e9rage fiable des restes)' 'Epic Games: not handled (no reliable way to spot leftovers)'
+  $i = Get-SteamInfo
+  foreach ($s in 'shadercache', 'workshop\content', 'compatdata') { Get-SteamAppDirs $s $false $i }
+}
+# Steam Cloud save folders (userdata\<user>\<appid>) of games no longer installed. Never ticked: they may be the only copy.
+function Get-GameSaveRows {
+  $script:Note = ''; $i = Get-SteamInfo
+  if (-not $i) { return (Write-ListRows @() $script:Note) }
+  $rows = @()
+  foreach ($u in Get-ChildItem -LiteralPath "$($i.steam)\userdata" -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d+$' }) {
+    foreach ($d in Get-ChildItem -LiteralPath $u.FullName -Directory -ErrorAction SilentlyContinue) {
+      if ($d.Name -notmatch '^\d+$' -or $SteamKeep -contains $d.Name -or $i.ids[$d.Name]) { continue }
+      $s = Get-SizeOf $d.FullName
+      if ($s[1] -eq 0) { continue }
+      $rows += @{ key = $d.FullName; label = "Steam $Dot AppID $($d.Name)"; sub = "$(T 'sauvegardes de jeu' 'game saves') $Dot $(Get-Gb $s[0]) $Dot $($d.FullName)"; checked = $false; b = $s[0] }
+    }
+  }
+  Write-ListRows @($rows | Sort-Object { $_.b } -Descending) $(if ($rows) { T 'Seuls les jeux d\u00e9sinstall\u00e9s sont list\u00e9s. Rien n''est coch\u00e9 : une sauvegarde supprim\u00e9e est perdue si elle n''est pas dans le cloud Steam.' 'Only uninstalled games are listed. Nothing is ticked: a deleted save is lost unless Steam Cloud has it.' })
+}
+
+# ----- Windows.old and friends: removed by Windows' own Disk Cleanup handlers (sagerun), never by hand -----
+function Get-WinOldFolders { foreach ($n in 'Windows.old', '$Windows.~BT', '$Windows.~WS') { $p = "$env:SystemDrive\$n"; if (Test-Path -LiteralPath $p) { $p } } }
+function Get-WinOldBytes { Use-Cm; $b = 0; foreach ($p in Get-WinOldFolders) { $b += [Cm]::Size($p)[0] }; $b }
+function Invoke-WinOldClean {
+  if (-not $DryRun -and -not (Test-Admin)) { Stop-Script 'needs administrator' }
+  $before = Get-WinOldBytes
+  $vc = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'
+  $keys = @(@('Previous Installations', 'Temporary Setup Files') | Where-Object { Test-Path -LiteralPath "$vc\$_" })
+  foreach ($k in $keys) { Write-Reg "$vc\$k" 'StateFlags0099' 2 'DWord' }
+  try {
+    if ($DryRun) { [Console]::Error.WriteLine('[dry] cleanmgr /sagerun:99') } else { Start-Process -FilePath cleanmgr.exe -ArgumentList '/sagerun:99' -Wait -WindowStyle Hidden }
+  } finally { foreach ($k in $keys) { Write-Reg "$vc\$k" 'StateFlags0099' $null $null } }
+  $after = if ($DryRun) { $before } else { Get-WinOldBytes }
+  Write-Json @{ moved = $keys.Count; bytes = [int64][math]::Max(0, $before - $after); failed = @() }
+}
+
+# ----- Hibernation file -----
+function Write-HibernateState {
+  $v = Get-RegVal 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' 'HibernateEnabled'
+  $on = [bool]($v -and [int]$v.v -ne 0)
+  $o = @{ state = (-not $on) }
+  if ($on) {
+    $f = [IO.FileInfo]"$env:SystemDrive\hiberfil.sys"
+    $gb = if ($f.Exists) { Get-Gb $f.Length } else { '?' }
+    $o.note = T "Lib\u00e8re ~$gb ; le PC ne pourra plus hiberner (D\u00e9marrage rapide d\u00e9sactiv\u00e9 aussi)" "Frees ~$gb; the PC will no longer hibernate (Fast Startup is turned off too)"
+  }
+  Write-Json $o
+}
+
+# ----- Old driver packages (the DriverStore Explorer idea) -----
+# pnputil /enum-drivers parsed by line position (labels are translated): published name, original name, provider, class, then the "date version" line.
+function Get-DriverPkgs {
+  $pk = @(); $cur = @()
+  foreach ($line in (@(& pnputil.exe /enum-drivers 2>$null) + '')) {
+    if ($line.Trim() -eq '') {
+      if ($cur.Count -ge 4 -and $cur[0] -match '^oem\d+\.inf$') {
+        $dv = $cur | Where-Object { $_ -match '^(\d{2}/\d{2}/\d{4})\s+(\d+(\.\d+)+)' } | Select-Object -First 1
+        if ($dv -and $dv -match '^(\d{2}/\d{2}/\d{4})\s+(\d+(\.\d+)+)') {
+          $d = [datetime]::ParseExact($matches[1], 'MM/dd/yyyy', [Globalization.CultureInfo]::InvariantCulture); $vs = $matches[2]
+          $pk += [pscustomobject]@{ Pub = $cur[0]; Orig = $cur[1]; Prov = $cur[2]; Class = $cur[3]; Date = $d; VerText = $vs; Ver = $(try { [version]$vs } catch { [version]'0.0' }) }
+        }
+      }
+      $cur = @(); continue
+    }
+    if ($line -match ':') { $cur += ($line -split ':', 2)[1].Trim() }
+  }
+  $pk
+}
+# Packages older than the newest of their (original name, provider, class) group and not used by any device.
+function Get-OldDrivers {
+  $inUse = @{}
+  foreach ($d in Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue) { if ($d.InfName) { $inUse[([string]$d.InfName).ToLower()] = $true } }
+  foreach ($g in (Get-DriverPkgs | Group-Object { "$($_.Orig)|$($_.Prov)|$($_.Class)".ToLower() })) {
+    $s = @($g.Group | Sort-Object @{ e = 'Date'; Descending = $true }, @{ e = 'Ver'; Descending = $true })
+    foreach ($p in ($s | Select-Object -Skip 1)) { if (-not $inUse[$p.Pub.ToLower()]) { $p | Add-Member -NotePropertyName Newest -NotePropertyValue $s[0] -PassThru } }
+  }
+}
+function Get-DriverBytes([string]$Pub) {
+  $k = Get-Item -LiteralPath "HKLM:\SYSTEM\DriverDatabase\DriverInfFiles\$Pub" -ErrorAction SilentlyContinue
+  $pkg = if ($k) { @($k.GetValue(''))[0] }
+  $dir = "$env:windir\System32\DriverStore\FileRepository\$pkg"
+  if ($pkg -and (Test-Path -LiteralPath $dir)) { Use-Cm; [Cm]::Size($dir)[0] } else { 0 }
+}
+function Get-DriverRows {
+  $rows = @(Get-OldDrivers | ForEach-Object {
+    $b = Get-DriverBytes $_.Pub
+    @{ key = "$($_.Pub)`t$($_.Orig)"; label = "$($_.Prov) $Dot $($_.Class) $Dot $($_.VerText)"; sub = "$($_.Pub) $Dot $(Get-Gb $b) $Dot $(T 'remplac\u00e9 par' 'replaced by') $($_.Newest.VerText) ($($_.Newest.Date.ToString('yyyy-MM-dd')))"; checked = $false; b = $b; disp = [int]($_.Class -match 'Display|Affichage') } })
+  $total = 0; foreach ($r in $rows) { $total += $r.b }
+  Write-ListRows @($rows | Sort-Object @{ e = { $_.disp }; Descending = $true }, @{ e = { $_.b }; Descending = $true } | Select-Object -First 300) $(if ($rows) { T "$(Get-Gb $total) r\u00e9cup\u00e9rables. Les pilotes utilis\u00e9s et la version la plus r\u00e9cente de chaque s\u00e9rie sont gard\u00e9s ; rien n'est coch\u00e9." "$(Get-Gb $total) recoverable. Drivers in use and the newest of each series are kept; nothing is ticked." })
+}
+function Remove-DriversPicked {
+  $cur = @{}; foreach ($p in Get-OldDrivers) { $cur[$p.Pub.ToLower()] = $p } # re-checked now: what the scan listed may have changed
+  $script:Freed = 0
+  $r = Invoke-Each (Get-PickedKeys) { param($k)
+    $pub = ($k -split "`t")[0]
+    if ($pub -notmatch '^oem\d+\.inf$' -or -not $cur[$pub.ToLower()]) { throw (T 'plus un ancien pilote inutilis\u00e9' 'no longer an old unused driver') }
+    $sz = Get-DriverBytes $pub
+    Invoke-Row "pnputil /delete-driver $pub" { $o = & pnputil.exe /delete-driver $pub 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw $o.Trim() } }
+    $script:Freed += $sz
+  }
+  $r.bytes = [int64]$script:Freed
+  Write-Each $r
+}
+
+# ----- Disk map: two levels under a drive or a folder, for the treemap -----
+# No keys: the drives (instant). With a key (Rust hands over the folder of the row the user clicked): {root, bytes, rows:[{path,bytes,label,lvl,p?,drill}]}.
+# lvl 1 = folder under the root, lvl 2 = folder under a lvl-1 one (p = its parent's row number); drill false = a remainder, not a folder.
+function Get-DiskMap {
+  Use-Cm
+  $k = Get-PickedKeys
+  if ($null -eq $k) {
+    $rows = @(foreach ($d in $Drives) { $i = [IO.DriveInfo]$d; if ($i.IsReady) { @{ path = $d; bytes = [int64]($i.TotalSize - $i.AvailableFreeSpace); label = "$($d.Substring(0, 2)) $($i.VolumeLabel)".Trim(); lvl = 0; drill = $true } } })
+    return (Write-Json @{ rows = $rows })
+  }
+  $root = [string]@($k)[0] # a single key comes back as a plain string, not a list
+  if ($root -notmatch '^[A-Za-z]:\\' -or $root -match '\.\.' -or -not [IO.Directory]::Exists($root) -or $Drives -notcontains $root.Substring(0, 3)) { Stop-Script 'not a folder of a local drive' }
+  $deep = $root.TrimEnd('\')
+  $t = [Cm]::Tree([string[]]@(if ($root.Length -le 3) { $deep + '\' } else { $deep }), $deep)
+  $l1 = @{}; $l2 = @{}
+  foreach ($e in $t.GetEnumerator()) {
+    $p = $e.Key.TrimEnd('\')
+    if ($p -ieq $deep -or -not $p.StartsWith($deep + '\', 'OrdinalIgnoreCase')) { continue }
+    $n = $p.Substring($deep.Length + 1).Split('\').Count
+    if ($n -eq 1) { $l1[$p] = [int64]$e.Value } elseif ($n -eq 2) { $l2[$p] = [int64]$e.Value }
+  }
+  $kids = @{}
+  foreach ($e in $l2.GetEnumerator()) { $par = [IO.Path]::GetDirectoryName($e.Key); if (-not $kids[$par]) { $kids[$par] = @() }; $kids[$par] += $e }
+  $sorted = @($l1.GetEnumerator() | Sort-Object Value -Descending)
+  $rows = @(); $total = 0
+  foreach ($e in ($sorted | Select-Object -First 12)) {
+    $g = $rows.Count
+    $rows += @{ path = $e.Key; bytes = $e.Value; label = [IO.Path]::GetFileName($e.Key); lvl = 1; drill = $true }
+    $sum = 0
+    foreach ($c in @($kids[$e.Key] | Sort-Object Value -Descending | Select-Object -First 4)) { $rows += @{ path = $c.Key; bytes = $c.Value; label = [IO.Path]::GetFileName($c.Key); lvl = 2; p = $g; drill = $true }; $sum += $c.Value }
+    if ($sum -gt 0 -and $e.Value - $sum -gt 0) { $rows += @{ path = $e.Key; bytes = [int64]($e.Value - $sum); label = (T 'reste' 'rest'); lvl = 2; p = $g; drill = $false } }
+  }
+  foreach ($e in $sorted) { $total += $e.Value }
+  $other = 0; foreach ($e in ($sorted | Select-Object -Skip 12)) { $other += $e.Value }
+  if ($other -gt 0) { $rows += @{ path = $root; bytes = [int64]$other; label = (T '(autres dossiers)' '(other folders)'); lvl = 1; drill = $false } }
+  $loose = 0; try { foreach ($f in ([IO.DirectoryInfo]$root).EnumerateFiles()) { $loose += $f.Length } } catch { }
+  if ($loose -gt 0) { $rows += @{ path = $root; bytes = [int64]$loose; label = (T '(fichiers ici)' '(files here)'); lvl = 1; drill = $false }; $total += $loose }
+  Write-Json @{ root = $root; bytes = [int64]$total; rows = $rows }
 }

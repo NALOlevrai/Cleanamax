@@ -58,5 +58,9 @@
   "restorePointNote": "Windows n'en crée qu'un toutes les 24 h : il est sauté sinon.",
   "restorePointFailed": "Point de restauration non créé (désactivé dans Windows ?)",
   "freedNow": "{size} libérés",
-  "progressDetail": "{name} : {text} · {s} s"
+  "progressDetail": "{name} : {text} · {s} s",
+  "mapPick": "Choisis un disque pour dessiner sa carte.",
+  "mapBack": "Retour",
+  "mapScanning": "Analyse de {path}…",
+  "mapDone": "Carte de {path} prête ({s} s)"
 }
