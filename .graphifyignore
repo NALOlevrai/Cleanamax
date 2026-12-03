@@ -1,0 +1,21 @@
+# Keeps secrets, vendor libs and generated files out of the graphify map (adds to .gitignore).
+# Secrets
+.env
+.env.*
+*.env
+*secret*
+*password*
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+# Dependencies, build outputs, trash
+node_modules/
+trash/
+graphify-out/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/permissions/
+*.min.js
